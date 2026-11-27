@@ -1,14 +1,17 @@
 import logging
 import types
+from typing_extensions import override
 
 import torch
 import torch.nn.functional as F
 
 import comfy.ops
 import comfy.quant_ops
+from comfy_api.latest import ComfyExtension, io
 from comfy.ldm.flux.math import apply_rope1
 from comfy.ldm.qwen_image21.model import _gated_residual, _modulated_norm
 from comfy.ldm.modules.attention import optimized_attention_masked
+from .qwen21_fast import QwenImage21TeaCache, TextEncodeQwenImage21Fast
 
 
 def _fp16_linear_fp32(linear, x):
@@ -224,22 +227,25 @@ MIXED_FORWARDS = {
 }
 
 
-class QwenV100MixedPrecision:
+class QwenV100MixedPrecision(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(cls):
-        return {"required": {
-            "model": ("MODEL",),
-            "enabled": ("BOOLEAN", {"default": True}),
-            "validate_numerics": ("BOOLEAN", {"default": False}),
-        }}
+    def define_schema(cls):
+        return io.Schema(
+            node_id="QwenV100MixedPrecision",
+            display_name="Qwen V100 Mixed Precision",
+            category="model/patch",
+            inputs=[
+                io.Model.Input("model"),
+                io.Boolean.Input("enabled", default=True),
+                io.Boolean.Input("validate_numerics", default=False),
+            ],
+            outputs=[io.Model.Output()],
+        )
 
-    RETURN_TYPES = ("MODEL",)
-    FUNCTION = "patch"
-    CATEGORY = "model/patch"
-
-    def patch(self, model, enabled=True, validate_numerics=False):
+    @classmethod
+    def execute(cls, model, enabled=True, validate_numerics=False) -> io.NodeOutput:
         if not enabled:
-            return (model,)
+            return io.NodeOutput(model)
         if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (7, 0):
             raise RuntimeError("Qwen V100 Mixed Precision requires an NVIDIA sm_70 GPU")
 
@@ -291,8 +297,21 @@ class QwenV100MixedPrecision:
             patched.model_options.setdefault("transformer_options", {})["qwen_v100_validator"] = validator
 
         logging.info("[QwenV100Mixed] enabled: FP16 GEMM inputs with FP32 output/residual on sm_70")
-        return (patched,)
+        return io.NodeOutput(patched)
+
+    def patch(self, model, enabled=True, validate_numerics=False):
+        return tuple(self.execute(model, enabled=enabled, validate_numerics=validate_numerics))
 
 
-NODE_CLASS_MAPPINGS = {"QwenV100MixedPrecision": QwenV100MixedPrecision}
-NODE_DISPLAY_NAME_MAPPINGS = {"QwenV100MixedPrecision": "Qwen V100 Mixed Precision"}
+class QwenV100Extension(ComfyExtension):
+    @override
+    async def get_node_list(self) -> list[type[io.ComfyNode]]:
+        return [
+            QwenV100MixedPrecision,
+            TextEncodeQwenImage21Fast,
+            QwenImage21TeaCache,
+        ]
+
+
+async def comfy_entrypoint() -> QwenV100Extension:
+    return QwenV100Extension()

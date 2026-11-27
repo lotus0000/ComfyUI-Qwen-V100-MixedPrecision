@@ -1,12 +1,36 @@
-# ComfyUI Qwen Image Mixed Precision for NVIDIA Tesla V100 (Volta / sm_70)
+# ComfyUI Qwen Image Mixed Precision & Acceleration for NVIDIA Tesla V100 (Volta / sm_70)
 
-**Run Qwen Image faster on an NVIDIA Tesla V100 32GB in ComfyUI.** This custom node adds a V100-specific mixed-precision execution path for **Qwen Image / Qwen Rapid and Qwen Image 2.1**, using FP16 Tensor Core inputs for large GEMMs while keeping FP32 output and numerically sensitive paths where needed.
+**Run Qwen Image and Qwen Image 2.1 significantly faster on an NVIDIA Tesla V100 32GB in ComfyUI.** This repository provides three targeted acceleration and numerical-stability custom nodes built specifically for **Qwen Image / Qwen Rapid and Qwen Image 2.1** on NVIDIA Volta (`sm_70`):
 
-On the tested **Tesla V100 32GB** Qwen Rapid workflow, sampling improved from **91.378s to 63.923s** over 5 steps: **1.43x faster sampling** and about **30% lower total latency**, with zero NaN/Inf values and no obvious visual artifacts.
+1. **`Qwen V100 Mixed Precision` (`QwenV100MixedPrecision`)** — FP16 Tensor Core GEMMs with FP32 accumulation and residuals when pure FP16 overflows (`1.43x` faster than FP32 on Qwen Rapid; `2.3x` faster than FP32 on Qwen Image 2.1).
+2. **`Text Encode Qwen Image 2.1 (Fast V100)` (`TextEncodeQwenImage21Fast`)** — Drop-in replacement for `TextEncodeQwenImage21` that skips the redundant second 16.7 GB `Qwen3VL-8B` vision+text pass on `negative_prompt` when `cfg=1.0` (**`-3.13s` per prompt, 100% bit-exact `INF` PSNR**).
+3. **`Qwen Image 2.1 TeaCache (V100)` (`QwenImage21TeaCache`)** — V100-calibrated Timestep Embedding Aware Cache that preserves ComfyUI's `QwenImage21Cache` prefix K/V cache and avoids PCIe Dynamic VRAM paging on skipped middle steps (**cutting 25-step Qwen Image 2.1 edit latency from `43.51s` to `23.53s` (`1.85x`) at `42.69 dB` PSNR, or `20.78s` (`2.09x`) in Fast mode**).
 
-> Designed specifically for NVIDIA Volta `sm_70`. It does not modify ComfyUI core or your checkpoint, and the patch is reversible.
+> Designed specifically for NVIDIA Volta `sm_70`. None of the nodes modify ComfyUI core or your checkpoint files, and every patch is reversible.
 
-## Benchmark: Tesla V100 32GB + Qwen Rapid
+---
+
+## Benchmark 1: Qwen Image 2.1 Fast Encode + TeaCache on Tesla V100 32GB
+
+Qwen Image 2.1 edit workflow (`Noct Q v4.0` in FP16, `qwen3vl_8b_bf16`, `QwenImage21Cache`, 25 steps `euler/simple`, `cfg=1.0`, `896x1184`, warm runs, identical reference image and seed):
+
+| Configuration | Computed Steps | Total Prompt Time | Speedup / Time Saved | MAE (`/255`) | PSNR vs Baseline |
+| --- | :---: | ---: | ---: | ---: | ---: |
+| **Baseline** (`TextEncodeQwenImage21`, 25 steps) | `25 / 25` | `43.51 s` | `1.00x` | `0.0000` | — |
+| **`TextEncodeQwenImage21Fast` only** (`skip_negative=true`) | `25 / 25` | `40.38 s` | `1.08x` (**`-3.13 s`**) | **`0.0000`** | **`INF` (Bit-Exact)** |
+| **Fast Encode + TeaCache Quality** (`rel_l1_thresh=0.11`, `skip<=1`) | `18 / 25` | `27.71 s` | `1.57x` (**`-15.80 s`**) | `0.4012` | **`47.50 dB`** |
+| **Fast Encode + TeaCache Balanced** (`rel_l1_thresh=0.14`, `skip<=2`, default) | `15 / 25` | **`23.53 s`** | **`1.85x` (`-19.98 s`)** | `0.7856` | **`42.69 dB`** |
+| **Fast Encode + TeaCache Fast** (`rel_l1_thresh=0.19`, `skip<=2`) | `13 / 25` | **`20.78 s`** | **`2.09x` (`-22.73 s`)** | `1.8996` | `32.48 dB` |
+
+### Why these two nodes help so much on a 32GB V100
+
+- **Zero wasted 16.7 GB VLM pass at `cfg=1.0`:** Built-in `TextEncodeQwenImage21` unconditionally runs `Qwen3VL-8B` twice (once for `prompt` + reference images, and again for `negative_prompt` + reference images). At `cfg=1.0`, `CFGGuider` discards the negative branch completely. `TextEncodeQwenImage21Fast` skips the second VLM pass and returns a minimal zeroed negative tensor, producing bit-for-bit identical latents and saving `~3.1s` plus Dynamic VRAM staging overhead.
+- **`QwenImage21Cache` + `malloc_graph` safe TeaCache:** Hooking `blocks_replace` or `patches["single_block"]` in `QwenImage21Transformer2DModel` sets `hooked=True` and silently disables ComfyUI's reference/text prefix K/V cache (`QwenImage21Cache`). `QwenImage21TeaCache` instead wraps `WrappersMP.DIFFUSION_MODEL` and uses only permanently GPU-resident boundary layers (`img_in`, `time_text_embed`, `modulation`, parameterless `blocks[0].img_norm1`, `norm_out`, `proj_out`) on skipped steps—leaving `QwenImage21Cache` 100% active and avoiding PCIe Dynamic VRAM block transfers entirely when a step is skipped.
+- **Calibrated on Qwen Image 2.1 residual telemetry:** Across steps `6..20` (`t` in `[0.33, 0.86]`), true 32-block residual relative L1 change drops to `0.046–0.069` even while raw modulated-input L1 rises to `~0.098`. `QwenImage21TeaCache` rescales per-step L1 deltas by an empirical timestep weighting curve fitted on Qwen Image 2.1 so smooth mid-trajectory steps are skipped while early structural steps and final detail steps run in full.
+
+---
+
+## Benchmark 2: Tesla V100 32GB + Qwen Rapid (Mixed Precision)
 
 | Metric | FP32 baseline | V100 Mixed Precision |
 | --- | ---: | ---: |
@@ -22,11 +46,9 @@ On the tested **Tesla V100 32GB** Qwen Rapid workflow, sampling improved from **
 
 **Result: 1.42x faster total time, 1.43x faster sampling, and 29.8% lower total latency.**
 
-The first run was excluded as warmup. The custom node and workflow were unchanged between measured runs. These numbers are from this specific workflow and environment and are not intended as a cross-GPU benchmark.
+## Benchmark 3: Qwen Image 2.1 Compute Precision Comparison
 
-## Benchmark: Tesla V100 32GB + Qwen Image 2.1
-
-Qwen Image 2.1 edit workflow, 25 steps, 896x1184, warm runs, same seed:
+Qwen Image 2.1 edit workflow, 25 steps (without TeaCache), 896x1184, warm runs, same seed:
 
 | Compute | Prompt time | PSNR vs FP32 |
 | --- | ---: | ---: |
@@ -34,42 +56,9 @@ Qwen Image 2.1 edit workflow, 25 steps, 896x1184, warm runs, same seed:
 | Pure FP16 | **37.2 s** | 61.3 dB |
 | V100 Mixed Precision | 71.8 s | **65.7 dB** |
 
-In this workflow pure FP16 did not overflow and was 1.9x faster than the mixed path. For Qwen Image 2.1, try pure FP16 first and use this node only if FP16 produces NaN/Inf or black output. It is still 2.3x faster than FP32.
+In this workflow pure FP16 did not overflow and was 1.9x faster than the mixed path. For Qwen Image 2.1, try pure FP16 + `TextEncodeQwenImage21Fast` + `QwenImage21TeaCache` first, and insert `QwenV100MixedPrecision` only if a checkpoint/LoRA combination produces NaN/Inf or black output in pure FP16 (`QwenImage21TeaCache` works with both pure FP16 and `QwenV100MixedPrecision`).
 
-## Who is this for?
-
-This project is for people still using an **NVIDIA Tesla V100 / Volta GPU for ComfyUI** who want to run modern Qwen Image workflows without giving up all of the V100's FP16 Tensor Core performance.
-
-It may be useful if:
-
-- Qwen Image or Qwen Rapid works on your V100 but FP32 generation is slow.
-- Forcing pure FP16 causes numerical instability, black pixels/images, NaN, or Inf values.
-- You have a **V100 32GB** and want a practical mixed FP16/FP32 path instead of replacing the GPU.
-- You are experimenting with modern generative AI workloads on older **CUDA compute capability 7.0 (sm_70)** hardware.
-
-## Why V100 needs a special path
-
-Tesla V100 has strong FP16 Tensor Core throughput, but it predates native BF16 and FP8 execution used by newer NVIDIA architectures.
-
-Modern Qwen Image models can also hit numerical problems when relevant operations are forced entirely into FP16. Running everything in FP32 avoids some of those problems, but leaves substantial V100 Tensor Core performance unused.
-
-This node therefore uses a targeted mixed-precision policy:
-
-- Large Q/K/V, MLP, and output-projection GEMMs can use **FP16 Tensor Core inputs**.
-- GEMM output is retained in **FP32** where supported.
-- Residual, normalization, modulation, gating, and other numerically sensitive paths remain **FP32**.
-- The original model/checkpoint is not rewritten.
-
-The goal is not generic automatic mixed precision. It is a deliberately narrow optimization for **Qwen Image on NVIDIA Volta V100**.
-
-## Requirements
-
-- NVIDIA Tesla V100 / compute capability 7.0 (`sm_70`)
-- Tested on Tesla V100 32GB
-- ComfyUI with Qwen Image 2.1 support and a Qwen Image or Qwen Image 2.1 model
-- PyTorch build where `torch.mm(fp16, fp16, out_dtype=torch.float32)` works
-
-The node rejects non-`sm_70` GPUs and other diffusion models.
+---
 
 ## Installation
 
@@ -82,9 +71,34 @@ git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 
 No additional Python package is required.
 
+---
+
 ## ComfyUI workflow usage
 
-Add **Qwen V100 Mixed Precision** after the final model patch or LoRA node and before the sampler:
+### 1. Recommended Qwen Image 2.1 Edit workflow on V100
+
+```text
+Model Loader (fp16) → optional LoRA → QwenImage21Cache → QwenImage21TeaCache ↘
+                                                                              KSampler
+LoadImage(s) + CLIP + VAE → TextEncodeQwenImage21Fast (skip_negative=true) ──↗
+```
+
+- **`TextEncodeQwenImage21Fast` inputs:**
+  - Identical `clip`, `prompt`, `negative_prompt`, `vae`, `resolution`, and autogrow `images.image_1 .. image_16` inputs as built-in `TextEncodeQwenImage21`.
+  - `skip_negative=true` (default): skips encoding `negative_prompt` when `KSampler` runs at `cfg=1.0`. Set `skip_negative=false` if you use `cfg > 1.0`.
+- **`QwenImage21TeaCache` inputs:**
+  - `enabled=true`: toggle step caching without rewiring the graph.
+  - `rel_l1_thresh`: `0.11` (Quality, ~`47.5 dB`), `0.14` (Balanced default, ~`42.7 dB`, `1.85x`), `0.19` (Fast, ~`32.5 dB`, `2.09x`), or `0.0` (disable skipping).
+  - `start_step=4`: always computes steps `0..3` in full to populate the prefix K/V cache and lock pose/anatomy.
+  - `end_steps_keep=3`: always computes the final 3 steps in full to preserve skin pores and fine edges.
+  - `max_consecutive_skips=2`: caps consecutive skipped steps before forcing a full 32-block refresh.
+  - `log_telemetry=false`: logs computed/skipped step indices per run when enabled.
+
+> **Note on `DiffusionModelLoaderKJ` (`patch_cublaslinear`):** Keep `patch_cublaslinear=false` when ComfyUI Dynamic VRAM (`comfy-aimdo`) is active on a 32GB V100; replacing `comfy.ops` Linear modules with custom cuBLAS wrappers triggers an `aimdo memory compile error`.
+
+### 2. Qwen V100 Mixed Precision (`QwenV100MixedPrecision`)
+
+For Qwen Image / Qwen Rapid (or Qwen Image 2.1 checkpoints that overflow in pure FP16), add **Qwen V100 Mixed Precision** after the final model patch or LoRA node and before the cache/sampler:
 
 ```text
 Checkpoint / LoRA / optional Flash controller
@@ -94,48 +108,15 @@ Checkpoint / LoRA / optional Flash controller
                  KSampler
 ```
 
-Do **not** also add a separate `ModelComputeDtype fp16` node. This node sets the required compute policy itself.
+Do **not** also add a separate `ModelComputeDtype fp16` node. This node sets the required compute policy itself (`enabled=true`, optional `validate_numerics=true` to pinpoint non-finite blocks).
 
-### Inputs
-
-- `model`: Qwen Image or Qwen Image 2.1 `MODEL` connection.
-- `enabled=true`: apply the V100 mixed-precision patch.
-- `enabled=false`: pass the original model through unchanged.
-- `validate_numerics=false`: normal generation mode.
-- `validate_numerics=true`: diagnostic mode. Checks transformer blocks for NaN/Inf/max-abs values and stops on the first non-finite operation.
-
-For normal use, keep `enabled=true` and `validate_numerics=false`.
-
-## Troubleshooting
-
-### Pure FP16 produces black images or unstable output
-
-That is one of the reasons this project exists. Do not force the entire Qwen Image model into FP16. Remove/bypass separate compute-dtype patches and let this node apply its targeted FP16/FP32 policy.
-
-### Node says the GPU is unsupported
-
-This project intentionally targets **NVIDIA Tesla V100 / Volta compute capability 7.0 (sm_70)**. It is not intended as an optimization for Turing, Ampere, Ada, Hopper, Blackwell, or other GPU architectures.
-
-### NaN or Inf appears
-
-Enable `validate_numerics=true`. The node will log numerical information for transformer blocks and stop when it finds the first non-finite operation, which can help identify incompatible model/workflow changes.
-
-### Performance differs from the benchmark
-
-The reported result is from one tested Qwen Rapid five-step workflow. Resolution, model variant, LoRA stack, ComfyUI/PyTorch versions, CPU/RAM, and other workflow components can change performance.
+---
 
 ## Disable or uninstall
 
-- Disable without changing the workflow: set `enabled=false`.
-- Remove from one workflow: bypass/delete the node and reconnect the model directly to the sampler.
+- Disable without changing the workflow: set `enabled=false` on `QwenV100MixedPrecision` / `QwenImage21TeaCache`, or `skip_negative=false` on `TextEncodeQwenImage21Fast`.
 - Uninstall completely: remove this repository from `custom_nodes` and restart ComfyUI.
-
-## Validation notes
-
-The optimized path completed the tested workflow with **zero NaN/Inf values** and retained the expected image structure without the black-pixel artifacts seen in pure FP16 compute.
-
-This project is intentionally specialized for **NVIDIA Tesla V100, Volta, sm_70, ComfyUI, and Qwen Image/Qwen Rapid**. It is not a general mixed-precision patch for other GPUs or model families.
 
 ## Search keywords
 
-NVIDIA Tesla V100, V100 32GB, Volta, sm_70, CUDA compute capability 7.0, ComfyUI V100, Qwen Image V100, Qwen Image 2.1 V100, Qwen Rapid V100, Qwen Image ComfyUI, mixed precision, FP16 Tensor Core, FP32, PyTorch, generative AI.
+NVIDIA Tesla V100, V100 32GB, Volta, sm_70, CUDA compute capability 7.0, ComfyUI V100, Qwen Image V100, Qwen Image 2.1 V100, QwenImage21 TeaCache, TextEncodeQwenImage21Fast, Qwen Rapid V100, Qwen Image ComfyUI, mixed precision, FP16 Tensor Core, FP32, PyTorch, generative AI.
