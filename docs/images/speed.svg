@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" role="img" aria-labelledby="title desc">
+  <title id="title">Tesla V100 speed-up: before and after</title>
+  <desc id="desc">Bar chart of wall-clock seconds. Qwen Image 2.1 edit 43.51 s to 23.53 s. MiniMax-H3 5-second clip 197.3 s to 125.5 s. Qwen Rapid 92.1 s to 64.7 s. Bars start at zero.</desc>
+  <style>
+    .bg { fill: #ffffff; }
+    .ink { fill: #1f2328; }
+    .muted { fill: #656d76; }
+    .axis { stroke: #d0d7de; }
+    .before { fill: #8b949e; }
+    .after { fill: #1a7f37; }
+    .label { font: 13px ui-sans-serif, system-ui, sans-serif; }
+    .small { font: 12px ui-sans-serif, system-ui, sans-serif; }
+    .title { font: 16px ui-sans-serif, system-ui, sans-serif; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #8b949e; }
+      .axis { stroke: #30363d; }
+      .after { fill: #3fb950; }
+    }
+  </style>
+  <rect class="bg" width="760" height="360"/>
+  <text class="ink title" x="24" y="28">Seconds on one Tesla V100 32GB (lower is faster)</text>
+  <text class="muted small" x="24" y="48">Each pair starts at zero. Left bar is before, right bar is after.</text>
+
+  <!-- Qwen Image 2.1: scale 0-50 s, plot height 170, baseline y=270 -->
+  <text class="ink label" x="40" y="78">Qwen Image 2.1 edit</text>
+  <line class="axis" x1="40" y1="270" x2="220" y2="270"/>
+  <rect class="before" x="58" y="121.866" width="56" height="148.134"/>
+  <rect class="after" x="130" y="189.998" width="56" height="80.002"/>
+  <text class="ink small" x="86" y="116" text-anchor="middle">43.51 s</text>
+  <text class="ink small" x="158" y="184" text-anchor="middle">23.53 s</text>
+  <text class="ink small" x="86" y="288" text-anchor="middle">before</text>
+  <text class="ink small" x="158" y="288" text-anchor="middle">after</text>
+  <text class="ink small" x="40" y="310">0 s</text>
+
+  <!-- MiniMax-H3: scale 0-220 s -->
+  <text class="ink label" x="280" y="78">MiniMax-H3 5 s clip</text>
+  <line class="axis" x1="280" y1="270" x2="460" y2="270"/>
+  <rect class="before" x="298" y="117.541" width="56" height="152.459"/>
+  <rect class="after" x="370" y="173.023" width="56" height="96.977"/>
+  <text class="ink small" x="326" y="112" text-anchor="middle">197.3 s</text>
+  <text class="ink small" x="398" y="167" text-anchor="middle">125.5 s</text>
+  <text class="ink small" x="326" y="288" text-anchor="middle">before</text>
+  <text class="ink small" x="398" y="288" text-anchor="middle">after</text>
+  <text class="ink small" x="280" y="310">0 s</text>
+
+  <!-- Qwen Rapid: scale 0-110 s -->
+  <text class="ink label" x="520" y="78">Qwen Rapid</text>
+  <line class="axis" x1="520" y1="270" x2="700" y2="270"/>
+  <rect class="before" x="538" y="127.664" width="56" height="142.336"/>
+  <rect class="after" x="610" y="170.009" width="56" height="99.991"/>
+  <text class="ink small" x="566" y="122" text-anchor="middle">92.1 s</text>
+  <text class="ink small" x="638" y="164" text-anchor="middle">64.7 s</text>
+  <text class="ink small" x="566" y="288" text-anchor="middle">before</text>
+  <text class="ink small" x="638" y="288" text-anchor="middle">after</text>
+  <text class="ink small" x="520" y="310">0 s</text>
+
+  <rect class="before" x="24" y="332" width="12" height="12"/>
+  <text class="ink small" x="42" y="342">before</text>
+  <rect class="after" x="100" y="332" width="12" height="12"/>
+  <text class="ink small" x="118" y="342">after</text>
+</svg>

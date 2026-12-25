@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" role="img" aria-labelledby="title desc">
+  <title id="title">Tesla V100 加速前后耗时</title>
+  <desc id="desc">柱状图，单位秒。Qwen Image 2.1 编辑 43.51 秒到 23.53 秒。MiniMax-H3 5 秒视频 197.3 秒到 125.5 秒。Qwen Rapid 92.1 秒到 64.7 秒。柱子从零开始。</desc>
+  <style>
+    .bg { fill: #ffffff; }
+    .ink { fill: #1f2328; }
+    .muted { fill: #656d76; }
+    .axis { stroke: #d0d7de; }
+    .before { fill: #8b949e; }
+    .after { fill: #1a7f37; }
+    .label { font: 13px ui-sans-serif, system-ui, sans-serif; }
+    .small { font: 12px ui-sans-serif, system-ui, sans-serif; }
+    .title { font: 16px ui-sans-serif, system-ui, sans-serif; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .ink { fill: #e6edf3; }
+      .muted { fill: #8b949e; }
+      .axis { stroke: #30363d; }
+      .after { fill: #3fb950; }
+    }
+  </style>
+  <rect class="bg" width="760" height="360"/>
+  <text class="ink title" x="24" y="28">一台 Tesla V100 32GB 上的耗时（秒，越短越快）</text>
+  <text class="muted small" x="24" y="48">每组柱子都从零开始。左边是加速前，右边是加速后。</text>
+
+  <text class="ink label" x="40" y="78">Qwen Image 2.1 编辑</text>
+  <line class="axis" x1="40" y1="270" x2="220" y2="270"/>
+  <rect class="before" x="58" y="121.866" width="56" height="148.134"/>
+  <rect class="after" x="130" y="189.998" width="56" height="80.002"/>
+  <text class="ink small" x="86" y="116" text-anchor="middle">43.51 秒</text>
+  <text class="ink small" x="158" y="184" text-anchor="middle">23.53 秒</text>
+  <text class="ink small" x="86" y="288" text-anchor="middle">加速前</text>
+  <text class="ink small" x="158" y="288" text-anchor="middle">加速后</text>
+  <text class="ink small" x="40" y="310">0 秒</text>
+
+  <text class="ink label" x="280" y="78">MiniMax-H3 5 秒视频</text>
+  <line class="axis" x1="280" y1="270" x2="460" y2="270"/>
+  <rect class="before" x="298" y="117.541" width="56" height="152.459"/>
+  <rect class="after" x="370" y="173.023" width="56" height="96.977"/>
+  <text class="ink small" x="326" y="112" text-anchor="middle">197.3 秒</text>
+  <text class="ink small" x="398" y="167" text-anchor="middle">125.5 秒</text>
+  <text class="ink small" x="326" y="288" text-anchor="middle">加速前</text>
+  <text class="ink small" x="398" y="288" text-anchor="middle">加速后</text>
+  <text class="ink small" x="280" y="310">0 秒</text>
+
+  <text class="ink label" x="520" y="78">Qwen Rapid</text>
+  <line class="axis" x1="520" y1="270" x2="700" y2="270"/>
+  <rect class="before" x="538" y="127.664" width="56" height="142.336"/>
+  <rect class="after" x="610" y="170.009" width="56" height="99.991"/>
+  <text class="ink small" x="566" y="122" text-anchor="middle">92.1 秒</text>
+  <text class="ink small" x="638" y="164" text-anchor="middle">64.7 秒</text>
+  <text class="ink small" x="566" y="288" text-anchor="middle">加速前</text>
+  <text class="ink small" x="638" y="288" text-anchor="middle">加速后</text>
+  <text class="ink small" x="520" y="310">0 秒</text>
+
+  <rect class="before" x="24" y="332" width="12" height="12"/>
+  <text class="ink small" x="42" y="342">加速前</text>
+  <rect class="after" x="110" y="332" width="12" height="12"/>
+  <text class="ink small" x="128" y="342">加速后</text>
+</svg>
