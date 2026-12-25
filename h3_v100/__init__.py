@@ -236,23 +236,41 @@ def _rescale(h):
     return (h / s).half(), s
 
 
-def attention(qkv, rope, qw, kw, heads, eps, stats=None):
-    """qkv [N, 3*H*128] FP32 -> attention output [N, H*128] FP16 and the factor to multiply it with."""
-    n, d = qkv.shape[0], 128
-    dev = qkv.device
+def attention(h, w, scale, rope, qw, kw, heads, eps, stats=None):
+    """h [N, C] FP16, times the qkv weight and `scale` -> attention output [N, heads*128] FP16 and the factor to multiply it with.
+
+    The FP32 qkv values only exist for one slice of tokens at a time."""
+    n, d, c = h.shape[0], 128, heads * 128
+    dev = h.device
     buf = torch.empty((3, heads, n, d), dtype=torch.float16, device=dev)
     q, k, v = buf.unbind(0)
     vmax = torch.zeros(1, device=dev)
-    _ok(lib().h3_qkv(_p(qkv), None, _p(qw), _p(kw), None if rope is None else _p(rope), 0 if rope is None else rope.shape[-3],
-                     _p(q), _p(k), _p(v), _p(vmax), 3 * heads * d, heads * d, d, 1, n, heads, d, eps, _stream(qkv)), "qkv")
+    half_rot = 0 if rope is None else rope.shape[-3]
+
+    def slices(weight):
+        start = 0
+        for part in mixed.slices(h):
+            y = _mm(part, weight)
+            if scale != 1.0:
+                y.mul_(scale)
+            yield start, y
+            del y                           # before the next slice is allocated
+            start += part.shape[0]
+
+    for a, y in slices(w):
+        o = a * d * 2
+        _ok(lib().h3_qkv(_p(y), None, _p(qw), _p(kw), None if rope is None else _p(rope) + a * half_rot * 16, half_rot,
+                         _p(q) + o, _p(k) + o, _p(v) + o, _p(vmax), 3 * c, c, d, 1, n, heads, d, eps, _stream(h), rows=y.shape[0]), "qkv")
+        del y
     vmax, vs = float(vmax), 1.0
-    if vmax > FP16_SAFE:
+    if not vmax <= FP16_SAFE:
         vs = vmax / FP16_SAFE
-        v = (qkv[:, 2 * heads * d:] / vs).half().view(n, heads, d).transpose(0, 1).contiguous()
+        for a, y in slices(w[2 * c:]):
+            v[:, a:a + y.shape[0]] = (y / vs).half().view(-1, heads, d).transpose(0, 1)
     if stats is not None:
         stats.append((vmax,))
-    o = torch.empty((n, heads * d), dtype=torch.float16, device=dev)
-    _ok(lib().h3_attn(_p(q), _p(k), _p(v), _p(o), n * d * 2, d * 2, d * 2, heads * d * 2, heads, n, n, d ** -0.5, d, 1, 0, 0, _stream(qkv)), "attention")
+    o = torch.empty((n, c), dtype=torch.float16, device=dev)
+    _ok(lib().h3_attn(_p(q), _p(k), _p(v), _p(o), n * d * 2, d * 2, d * 2, c * 2, heads, n, n, d ** -0.5, d, 1, 0, 0, _stream(h)), "attention")
     return o, vs
 
 
@@ -291,12 +309,9 @@ def make_block_forward(block, weights, original):
         s = 1.0
         if not float(amax) <= FP16_SAFE:
             h, s = _rescale(_mod_fp32(x, self.norm1, shift_a, scale_a, mod_segments))
-        y = weights.mm(attn.qkv_proj, h)
-        del h
-        if s != 1.0:
-            y.mul_(s)
-        o, vs = attention(y, rope_freqs, cast(attn.q_norm.weight, x), cast(attn.k_norm.weight, x), attn.heads, attn.q_norm.eps, stats)
-        del y
+        with weights.open(attn.qkv_proj, dev) as w:
+            o, vs = attention(h, w, s, rope_freqs, cast(attn.q_norm.weight, x), cast(attn.k_norm.weight, x), attn.heads, attn.q_norm.eps, stats)
+        del h, w
         y = weights.mm(attn.out_proj, o)
         del o
         _gate(x, y, gate_a, vs, segs)

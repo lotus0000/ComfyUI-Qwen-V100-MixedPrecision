@@ -207,8 +207,9 @@ class Kernels:
     def h3_swiglu(self, src, bias, out, amax, n, f, stream):
         return self._launch("h3_swiglu", (n, 1, 1), 256, 0, stream, P(src), P(bias), P(out), P(amax), I(n), I(f))
 
-    def h3_qkv(self, src, bias, qw, kw, rope, half_rot, q, k, v, vmax, row_len, part, head_step, B, S, H, D, eps, stream):
+    def h3_qkv(self, src, bias, qw, kw, rope, half_rot, q, k, v, vmax, row_len, part, head_step, B, S, H, D, eps, stream, rows=None):
+        """rows: convert only so many tokens; the pointers then start at the first of them."""
         if D not in (128, 64):
             return -1
         a = Qkv(src, bias, qw, kw, rope, q, k, v, vmax, row_len, part, head_step, S, H, half_rot, eps)
-        return self._launch(f"h3_qkv_{D}", (B * S, H, 1), 2 * D, 0, stream, a)
+        return self._launch(f"h3_qkv_{D}", (rows or B * S, H, 1), 2 * D, 0, stream, a)
