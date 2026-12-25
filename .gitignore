@@ -1,3 +1,5 @@
 h3_v100/cache/
 *.so
 __pycache__/
+*.py[cod]
+.DS_Store
