@@ -44,7 +44,7 @@ Qwen Image 2.1 edit workflow, 25 steps (without TeaCache), 896x1184, warm runs, 
 
 In this workflow pure FP16 did not overflow and was 1.9x faster than the mixed path. For Qwen Image 2.1, try pure FP16 + `TextEncodeQwenImage21Fast` + `QwenImage21TeaCache` first, and insert `QwenV100MixedPrecision` only if a checkpoint/LoRA combination produces NaN/Inf or black output in pure FP16 (`QwenImage21TeaCache` works with both pure FP16 and `QwenV100MixedPrecision`).
 
-The mixed-precision node is `1.43x` faster than FP32 on Qwen Rapid and `2.3x` faster than FP32 on Qwen Image 2.1 (`168.2 s` → `71.8 s`).
+The mixed-precision node is `1.42x` faster total time (`1.43x` faster sampling) than FP32 on Qwen Rapid and `2.3x` faster than FP32 on Qwen Image 2.1 (`168.2 s` → `71.8 s`).
 
 ## MiniMax-H3 fast path
 

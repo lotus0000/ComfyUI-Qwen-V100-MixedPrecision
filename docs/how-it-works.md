@@ -6,7 +6,7 @@ The pack is built for NVIDIA Volta `sm_70`. None of the nodes modify ComfyUI cor
 
 ## Nodes
 
-1. **`Qwen V100 Mixed Precision` (`QwenV100MixedPrecision`)** — FP16 Tensor Core GEMMs with FP32 accumulation and residuals when pure FP16 overflows (`1.43x` faster than FP32 on Qwen Rapid; `2.3x` faster than FP32 on Qwen Image 2.1).
+1. **`Qwen V100 Mixed Precision` (`QwenV100MixedPrecision`)** — FP16 Tensor Core GEMMs with FP32 accumulation and residuals when pure FP16 overflows (`1.42x` faster total time / `1.43x` faster sampling than FP32 on Qwen Rapid; `2.3x` faster than FP32 on Qwen Image 2.1).
 2. **`Text Encode Qwen Image 2.1 (Fast V100)` (`TextEncodeQwenImage21Fast`)** — Drop-in replacement for `TextEncodeQwenImage21` that skips the redundant second 16.7 GB `Qwen3VL-8B` vision+text pass on `negative_prompt` when `cfg=1.0` (**`-3.13s` per prompt, 100% bit-exact `INF` PSNR**).
 3. **`Qwen Image 2.1 TeaCache (V100)` (`QwenImage21TeaCache`)** — V100-calibrated Timestep Embedding Aware Cache that preserves ComfyUI's `QwenImage21Cache` prefix K/V cache and avoids PCIe Dynamic VRAM paging on skipped middle steps (**cutting 25-step Qwen Image 2.1 edit latency from `43.51s` to `23.53s` (`1.85x`) at `42.69 dB` PSNR, or `20.78s` (`2.09x`) in Fast mode**).
 4. **`MiniMax-H3 V100 Speed-up` (`MiniMaxH3V100`)** — MODEL in, MODEL out, with an `enabled` switch. Place it between the last LoRA loader and the sampler. No build step.
@@ -103,27 +103,9 @@ What it does:
 The user-facing node is `MiniMaxH3V100` ("MiniMax-H3 V100 Speed-up"): MODEL in, MODEL out, `enabled` switch, placed between the last LoRA loader and the sampler, no build step.
 <!-- H3: node wiring details if they differ -->
 
-The previous README described `h3_v100` as a library, with this load path:
+On first use on an `sm_70` GPU, `h3_v100` compiles `h3_v100/kernels.cu` automatically with NVRTC (bundled in PyTorch's CUDA 11/12 wheels; CUDA 13 dropped `sm_70`) and caches the binary in `h3_v100/cache/`. No manual build step or `nvcc` is needed. If NVRTC is unavailable on a V100, `MiniMaxH3V100` falls back to the slower PyTorch FP16/FP32 path (`h3_v100/mixed.py`). On non-`sm_70` GPUs, non-H3 models, or when `enabled=false`, the node leaves the model unchanged and logs the reason once.
 
-```python
-from . import h3_v100
-from .h3_v100 import residency, vae
-if h3_v100.available():
-    residency.install()          # once, at import
-    vae.install()
-# in a MODEL -> MODEL node, on a cloned ModelPatcher whose H3 blocks run with an FP32 residual stream:
-h3_v100.patch(patched, patched.model.diffusion_model)
-```
-
-Build note from that README (needs `nvcc` from CUDA 11 or 12; CUDA 13 dropped `sm_70`):
-
-```bash
-sh h3_v100/build.sh
-```
-
-Without the built library, or on another GPU, `available()` returns `False` and nothing changes.
-
-Switch it off: `touch h3_v100/OFF` (next clip, no restart) or start ComfyUI with `H3_V100_FAST=0`. Single parts: `H3_V100_FAST_BLOCKS=0`, `H3_V100_ADALN_CACHE=0`, `H3_V100_FAST_VAE=0`, `H3_V100_RESIDENT=0`. The `MiniMaxH3V100` node also has `enabled`.
+Switch the fast kernels off with `touch h3_v100/OFF` (next clip, no restart) or start ComfyUI with `H3_V100_FAST=0`. Single parts: `H3_V100_FAST_BLOCKS=0`, `H3_V100_ADALN_CACHE=0`, `H3_V100_FAST_VAE=0`, `H3_V100_RESIDENT=0`. With the kernels off, the node still uses the slower PyTorch path. The `MiniMaxH3V100` node also has `enabled`.
 
 The attention kernel is a WMMA implementation written for this pack. It is not a copy of FlashAttention. Q4_K dequantization follows the public GGML / llama.cpp block layout (MIT). One mode reproduces ComfyUI-GGUF's FP16 arithmetic (Apache-2.0).
 
@@ -133,7 +115,7 @@ This pack is GPL-3.0, the same licence as ComfyUI. The nodes import ComfyUI.
 
 - **ComfyUI** (GPL-3.0). `Text Encode Qwen Image 2.1 (Fast V100)` follows ComfyUI's `TextEncodeQwenImage21` and adds the `skip_negative` path. The mixed-precision forwards follow ComfyUI's Qwen Image and Qwen Image 2.1 blocks, with FP16 GEMM inputs and FP32 accumulation / residual.
 - **TeaCache** ([ali-vilab/TeaCache](https://github.com/ali-vilab/TeaCache), Apache-2.0) and **ComfyUI-TeaCache** ([welltop-cn/ComfyUI-TeaCache](https://github.com/welltop-cn/ComfyUI-TeaCache), Apache-2.0). `Qwen Image 2.1 TeaCache (V100)` uses the TeaCache idea: skip a step when the residual barely changed. The code is written for Qwen Image 2.1 on a V100. It is not a copy of those repositories.
-- **ComfyUI-GGUF** ([city96/ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF), Apache-2.0) and **llama.cpp / GGML** ([ggerganov/llama.cpp](https://github.com/ggerganov/llama.cpp), MIT). The MiniMax-H3 path dequantizes Q4_K weights. One mode matches ComfyUI-GGUF's FP16 rounding.
+- **ComfyUI-GGUF** ([city96/ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF), Apache-2.0) and **llama.cpp / GGML** ([ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp), MIT). The MiniMax-H3 path dequantizes Q4_K weights. One mode matches ComfyUI-GGUF's FP16 rounding.
 
 ## Disable or uninstall
 
