@@ -148,6 +148,7 @@ class Kernels:
         self.cu.cuModuleGetFunction.argtypes = [P, P, ctypes.c_char_p]
         self.binary = build()
         self.functions, self.shared = {}, set()
+        self._function("h3_gate")               # a driver that rejects the module should say so now and not during sampling
 
     def _context(self):
         ctx = P()
