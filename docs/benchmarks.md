@@ -4,7 +4,7 @@ All times below are from the previous README. Numbers are unchanged.
 
 ## Qwen Image 2.1 Fast Encode + TeaCache on Tesla V100 32GB
 
-Qwen Image 2.1 edit workflow (`Noct Q v4.0` in FP16, `qwen3vl_8b_bf16`, `QwenImage21Cache`, 25 steps `euler/simple`, `cfg=1.0`, `896x1184`, warm runs, identical reference image and seed):
+Qwen Image 2.1 edit workflow (a Qwen Image 2.1 fine-tune in FP16, `qwen3vl_8b_bf16`, `QwenImage21Cache`, 25 steps `euler/simple`, `cfg=1.0`, `896x1184`, warm runs, identical reference image and seed):
 
 | Configuration | Computed Steps | Total Prompt Time | Speedup / Time Saved | MAE (`/255`) | PSNR vs Baseline |
 | --- | :---: | ---: | ---: | ---: | ---: |

@@ -1,4 +1,4 @@
-# Tesla V100 加速
+# Tesla V100 加速 · ComfyUI 节点
 
 [English](README.md)
 
@@ -8,9 +8,9 @@
 
 | 任务 | 加速前 | 加速后 | 画面 |
 | --- | ---: | ---: | --- |
-| Qwen Image 2.1 编辑 | 43.51 秒 | 23.53 秒 | 默认 TeaCache：相对未缓存结果 42.69 dB PSNR。只开快速编码则逐位相同。 |
-| MiniMax-H3 5 秒视频 | 197.3 秒 | 125.5 秒 | 同一 seed 可能略有差别。成片更接近完整 FP32 重算。 |
-| Qwen Rapid | 92.1 秒 | 64.7 秒 | 图是正常的。混合精度这次没有 NaN / Inf。 |
+| Qwen Image 2.1 编辑 | 43.51 秒 | 23.53 秒 | 很难看出差别（42.7 dB PSNR）。 |
+| MiniMax-H3 5 秒视频 | 197.3 秒 | 125.5 秒 | 比以前更接近完整精度。同一 seed 可能略有不同。 |
+| Qwen Rapid | 92.1 秒 | 64.7 秒 | 画面正常，没有 NaN 或黑图。 |
 
 <!-- H3: 若节点最终数字不是 197.3 秒 → 125.5 秒，改这一行和柱状图 -->
 <!-- H3: 图片 docs/images/h3* -->
@@ -30,12 +30,26 @@ git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 
 ## 用法
 
-**Qwen Image 2.1 编辑。** 模型用 FP16 加载，保留 `QwenImage21Cache`。最后一个 LoRA 后面接 `Qwen Image 2.1 TeaCache (V100)`。把 `Text Encode Qwen Image 2.1` 换成 `Text Encode Qwen Image 2.1 (Fast V100)`，`cfg=1` 时保持 `skip_negative` 打开。只有纯 FP16 出现 NaN、Inf 或黑图时，再加 `Qwen V100 Mixed Precision`。示例工作流：`example_workflows/qwen_image_21_edit.json`。
+**Qwen Image 2.1 编辑。**
 
-**MiniMax-H3 图生视频。** 把 `MiniMax-H3 V100 Speed-up`（`MiniMaxH3V100`）放在最后一个 LoRA 加载器和采样器之间。MODEL 进，MODEL 出。`enabled` 保持打开。不用编译。
-<!-- H3: example_workflows/ 里的两个示例工作流 -->
+加载模型（FP16） → LoRA → QwenImage21Cache → **Qwen Image 2.1 TeaCache (V100)** → KSampler
 
-**Qwen Rapid / Qwen Image。** 最后一个模型补丁或 LoRA 之后、采样之前，接上 `Qwen V100 Mixed Precision`。不要再加一个把计算精度设成 fp16 的 `ModelComputeDtype`。示例工作流：`example_workflows/qwen_rapid.json`。
+把 `Text Encode Qwen Image 2.1` 换成 `Text Encode Qwen Image 2.1 (Fast V100)`。只有纯 FP16 出现 NaN、Inf 或黑图时，再加 `Qwen V100 Mixed Precision`。
+
+**MiniMax-H3 图生视频。**
+
+加载模型 → LoRA → **MiniMax-H3 V100 Speed-up** → KSampler
+
+MODEL 进，MODEL 出。`enabled` 保持打开。不用编译。
+<!-- H3: 示例工作流 example_workflows/minimax_h3_image_to_video.json -->
+
+**Qwen Rapid / Qwen Image。**
+
+加载模型 → LoRA → **Qwen V100 Mixed Precision** → KSampler
+
+不要再加一个把计算精度设成 fp16 的 `ModelComputeDtype`。
+
+ComfyUI 会把示例工作流列在模板里：`example_workflows/qwen_image_21_edit.json` 和 `example_workflows/minimax_h3_image_to_video.json`。
 
 ## 不改什么
 
@@ -51,10 +65,10 @@ git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 
 本项目使用 [GPL-3.0](LICENSE)，和 ComfyUI 相同。节点会 import ComfyUI。
 
-- ComfyUI，GPL-3.0。`Text Encode Qwen Image 2.1 (Fast V100)` 按 ComfyUI 的 `TextEncodeQwenImage21` 来写。混合精度的前向按 ComfyUI 的 Qwen Image / Qwen Image 2.1 block 来写。
-- [TeaCache](https://github.com/ali-vilab/TeaCache)，Apache-2.0；[ComfyUI-TeaCache](https://github.com/welltop-cn/ComfyUI-TeaCache)，Apache-2.0。`Qwen Image 2.1 TeaCache (V100)` 用的是 TeaCache 的思路：残差几乎不变就跳过这一采样步。代码是针对 V100 上的 Qwen Image 2.1 写的。
-- [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF)，Apache-2.0；Q4_K 布局来自 [llama.cpp](https://github.com/ggerganov/llama.cpp) / GGML，MIT。MiniMax-H3 路径会把 Q4_K 权重解成可用的浮点权重。有一种模式对齐 ComfyUI-GGUF 的 FP16 舍入。
-
-Apache-2.0 和 MIT 的代码可以放进 GPL-3.0 项目里。
+- [ComfyUI](https://github.com/comfyanonymous/ComfyUI)，GPL-3.0
+- [TeaCache](https://github.com/ali-vilab/TeaCache)，Apache-2.0
+- [ComfyUI-TeaCache](https://github.com/welltop-cn/ComfyUI-TeaCache)，Apache-2.0
+- [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF)，Apache-2.0
+- [llama.cpp](https://github.com/ggerganov/llama.cpp) / GGML，MIT
 
 点个 star，其他 V100 用户更容易搜到。

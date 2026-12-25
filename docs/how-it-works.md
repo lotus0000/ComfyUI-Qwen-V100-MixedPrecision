@@ -78,9 +78,11 @@ Inputs:
 
 - `model`
 - `enabled` (default `true`)
-- `validate_numerics` (default `false`): pinpoint non-finite blocks
+- `validate_numerics` (default `false`)
 
 Output: `MODEL`.
+
+`validate_numerics` is a debug switch. Leave it off for normal runs. When it is on, each mixed-precision block records its index, then checks tensors after modulation, MLP, and attention for NaN or Inf. At the end of the block it logs `nan`, `inf`, and `max_abs`. The first non-finite value raises `FloatingPointError` and names the block index and the step that failed, for example `attention.softmax_value`. Use it to find which block overflowed. It does not change the picture when every value stays finite.
 
 The node requires an NVIDIA `sm_70` GPU. It only supports `QwenImageTransformer2DModel` and `QwenImage21Transformer2DModel`. Forwards follow those ComfyUI blocks, with FP16 GEMM inputs and FP32 accumulation / residual.
 
@@ -124,6 +126,14 @@ Without the built library, or on another GPU, `available()` returns `False` and 
 Switch it off: `touch h3_v100/OFF` (next clip, no restart) or start ComfyUI with `H3_V100_FAST=0`. Single parts: `H3_V100_FAST_BLOCKS=0`, `H3_V100_ADALN_CACHE=0`, `H3_V100_FAST_VAE=0`, `H3_V100_RESIDENT=0`. The `MiniMaxH3V100` node also has `enabled`.
 
 The attention kernel is a WMMA implementation written for this pack. It is not a copy of FlashAttention. Q4_K dequantization follows the public GGML / llama.cpp block layout (MIT). One mode reproduces ComfyUI-GGUF's FP16 arithmetic (Apache-2.0).
+
+## Licence and origin
+
+This pack is GPL-3.0, the same licence as ComfyUI. The nodes import ComfyUI.
+
+- **ComfyUI** (GPL-3.0). `Text Encode Qwen Image 2.1 (Fast V100)` follows ComfyUI's `TextEncodeQwenImage21` and adds the `skip_negative` path. The mixed-precision forwards follow ComfyUI's Qwen Image and Qwen Image 2.1 blocks, with FP16 GEMM inputs and FP32 accumulation / residual.
+- **TeaCache** ([ali-vilab/TeaCache](https://github.com/ali-vilab/TeaCache), Apache-2.0) and **ComfyUI-TeaCache** ([welltop-cn/ComfyUI-TeaCache](https://github.com/welltop-cn/ComfyUI-TeaCache), Apache-2.0). `Qwen Image 2.1 TeaCache (V100)` uses the TeaCache idea: skip a step when the residual barely changed. The code is written for Qwen Image 2.1 on a V100. It is not a copy of those repositories.
+- **ComfyUI-GGUF** ([city96/ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF), Apache-2.0) and **llama.cpp / GGML** ([ggerganov/llama.cpp](https://github.com/ggerganov/llama.cpp), MIT). The MiniMax-H3 path dequantizes Q4_K weights. One mode matches ComfyUI-GGUF's FP16 rounding.
 
 ## Disable or uninstall
 
