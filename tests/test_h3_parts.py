@@ -65,28 +65,33 @@ def test_adaln_store(part, monkeypatch, tmp_path):
     assert Store.get("new") == 1
 
 
-@pytest.mark.parametrize("prompt, kept", [
-    ({"1": {"class_type": "VAEDecode", "inputs": {}}}, False),
-    ({"1": {"class_type": "VAEDecode", "inputs": {}}, "2": {"class_type": "MiniMaxH3V100", "inputs": {"enabled": False}}}, False),
-    ({"1": {"class_type": "VAEDecode", "inputs": {}}, "2": {"class_type": "MiniMaxH3V100", "inputs": {"enabled": True}}}, True),
+GB = 1024 ** 3
+
+
+@pytest.mark.parametrize("prompt, need, kept", [
+    ({"1": {"class_type": "VAEDecode", "inputs": {}}}, 1 * GB, False),
+    ({"1": {"class_type": "VAEDecode", "inputs": {}}, "2": {"class_type": "MiniMaxH3V100", "inputs": {"enabled": False}}}, 1 * GB, False),
+    ({"1": {"class_type": "VAEDecode", "inputs": {}}, "2": {"class_type": "MiniMaxH3V100", "inputs": {"enabled": True}}}, 1 * GB, True),
+    ({"1": {"class_type": "VAEDecode", "inputs": {}}, "2": {"class_type": "MiniMaxH3V100", "inputs": {"enabled": True}}}, 15 * GB, False),
 ])
-def test_unet_only_stays_loaded_in_a_workflow_with_the_node(part, monkeypatch, prompt, kept):
+def test_unet_only_stays_loaded_beside_the_node_and_if_it_fits(part, monkeypatch, prompt, need, kept):
     """A UNet that went through the node earlier, and then a workflow that loads the video VAE."""
     residency, active = part("h3_v100.residency"), part("h3_v100.active")
     mm = residency.mm
 
     def patcher(name, marked):
         inner = type(name, (), {})()
-        return type("Patcher", (), {"model": inner, "is_dead": lambda self: False, "get_attachment": lambda self, key: marked})()
+        return type("Patcher", (), {"model": inner, "is_dead": lambda self: False, "get_attachment": lambda self, key: marked, "loaded_size": lambda self: 18 * GB})()
     unet, vae = patcher("MiniMaxH3", True), patcher("MiniMaxH3VideoVAE", None)
     loaded = type("Loaded", (), {"model": unet, "is_dead": lambda self: False})()
     seen = []
     monkeypatch.setattr(mm, "current_loaded_models", [loaded])
+    monkeypatch.setattr(mm, "get_total_memory", lambda device: 32 * GB)
     monkeypatch.setattr(mm, "free_memory", lambda memory, device, keep_loaded=[], *a, **k: seen.append(list(keep_loaded)))
-    monkeypatch.setattr(mm, "load_models_gpu", lambda models, *a, **k: mm.free_memory(1, "cuda", keep_loaded=[]))
+    monkeypatch.setattr(mm, "load_models_gpu", lambda models, memory_required=0, *a, **k: mm.free_memory(1, "cuda", keep_loaded=[]))
     monkeypatch.setattr(active, "running_prompt", lambda: prompt)
     residency.install()
-    mm.load_models_gpu([vae])
+    mm.load_models_gpu([vae], memory_required=need)
     assert seen == [[loaded] if kept else []]
 
 

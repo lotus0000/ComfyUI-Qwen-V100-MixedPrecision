@@ -2,11 +2,11 @@
 
 ComfyUI evicts the (non-dynamic) GGUF UNet to make room for the text encoder, copies 19 GB to system RAM and back for
 every clip. The text encoder and the VAEs use dynamic VRAM: they stream whatever does not fit, so they can work in the
-space that is left. Any other model still evicts the UNet as usual, and in a
-workflow without the node everything is as usual. A changed LoRA set is exchanged in place instead of
-reloading the UNet. H3_V100_RESIDENT=0 or the OFF file switches this off.
+space that is left. If their calculation needs more than that, if any other model loads, or in a workflow without
+the node, the UNet is evicted as usual. A changed LoRA set is exchanged in place instead of reloading the UNet. H3_V100_RESIDENT=0 or the OFF file switches this off.
 """
 import functools
+import logging
 import threading
 
 import comfy.model_management as mm
@@ -21,6 +21,16 @@ _state = threading.local()
 
 def _name(patcher):
     return type(getattr(patcher, "model", None)).__name__
+
+
+STREAMING = 3 * 1024 ** 3     # room for the weights of the text encoder or VAE on their way through
+
+
+def _fits(unet, device):
+    """Is there room for the other model's calculation beside the UNet? If not, it has to go, as without the node."""
+    room = mm.get_total_memory(device) - unet.loaded_size() - mm.extra_reserved_memory()
+    logging.debug("[H3-V100] %.1f GB beside the UNet, %.1f GB needed", room / 1e9, _state.need / 1e9)
+    return room >= _state.need + STREAMING
 
 
 MARK = "h3_v100"          # attachment of a ModelPatcher that went through the node
@@ -78,24 +88,25 @@ def install():
     load, free = mm.load_models_gpu, mm.free_memory
 
     @functools.wraps(load)
-    def load_models_gpu(models, *args, **kwargs):
+    def load_models_gpu(models, memory_required=0, *args, **kwargs):
         models = list(models)
-        before = getattr(_state, "aux", False)
+        before = getattr(_state, "aux", False), getattr(_state, "need", 0)
+        _state.need = memory_required
         _state.aux = bool(models) and flag("H3_V100_RESIDENT") and all(_name(m) in AUX for m in models) and active()
         if _state.aux is False and flag("H3_V100_RESIDENT"):
             for m in models:
                 if _ours(m):
                     _swap_loras(m)
         try:
-            return load(models, *args, **kwargs)
+            return load(models, memory_required, *args, **kwargs)
         finally:
-            _state.aux = before
+            _state.aux, _state.need = before
 
     @functools.wraps(free)
     def free_memory(memory_required, device, keep_loaded=[], *args, **kwargs):
         if getattr(_state, "aux", False):
-            keep_loaded = list(keep_loaded) + [m for m in mm.current_loaded_models
-                                               if not m.is_dead() and _ours(m.model) and m not in keep_loaded]
+            keep_loaded = list(keep_loaded) + [m for m in mm.current_loaded_models if not m.is_dead() and _ours(m.model)
+                                               and m not in keep_loaded and _fits(m.model, device)]
         return free(memory_required, device, keep_loaded, *args, **kwargs)
 
     load_models_gpu._h3_v100 = True
