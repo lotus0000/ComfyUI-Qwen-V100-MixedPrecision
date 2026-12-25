@@ -10,8 +10,10 @@ def part(repo):
     return lambda name: importlib.import_module(f"{repo.__name__}.{name}")
 
 
-def test_kernels_say_why_they_are_unavailable(part):
+def test_kernels_say_why_they_are_unavailable(part, monkeypatch):
     h3 = part("h3_v100")
+    assert not h3.available()
+    monkeypatch.setattr(h3, "is_volta", lambda *a: True)
     assert not h3.available()
     assert h3.why_not()
 
@@ -41,7 +43,7 @@ def test_adaln_store(part, monkeypatch, tmp_path):
 
     class Store(h3.AdalnStore):
         LIMIT, ON_DISK = 4, 2
-        data, used = {}, {}
+        data, used, loaded = {}, {}, True
         path = classmethod(lambda cls: str(tmp_path / "adaln.pt"))
 
     for i in range(6):                      # one run with more entries than fit: the first ones stay, nothing thrashes
