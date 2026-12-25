@@ -1,5 +1,6 @@
 """The MiniMax-H3 V100 Speed-up node: MODEL in, MODEL out."""
 import logging
+import sys
 import types
 
 import torch
@@ -19,6 +20,8 @@ def _say(text, level=logging.WARNING):
 def _obstacle(model):
     """Why this model or this machine is not for the node, or None."""
     import comfy.model_management as mm
+    if sys.platform != "linux":
+        return "only Linux is supported"
     if not torch.cuda.is_available():
         return "no CUDA device"
     device = mm.get_torch_device()

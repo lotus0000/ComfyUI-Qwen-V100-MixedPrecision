@@ -37,11 +37,16 @@ def test_disabled_returns_the_same_model(nodes, model):
     assert program_wide() == BEFORE
 
 
-def test_without_cuda_returns_the_same_model_and_says_so_once(repo, nodes, model, caplog):
+@pytest.mark.parametrize("platform, reason", [("linux", "no CUDA device"), ("win32", "only Linux is supported")])
+def test_without_cuda_or_linux_returns_the_same_model_and_says_so_once(repo, nodes, model, monkeypatch, caplog, platform, reason):
+    node = importlib.import_module(repo.__name__ + ".h3_node")
+    monkeypatch.setattr(node.sys, "platform", platform)
+    monkeypatch.setattr(node.torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(node, "_said", set())
     with caplog.at_level(logging.INFO):
         for _ in range(3):
             assert nodes["MiniMaxH3V100"].execute(model, enabled=True).args[0] is model
-    assert [r.message for r in caplog.records if "H3-V100" in r.message] == ["[H3-V100] model unchanged: no CUDA device"]
+    assert [r.message for r in caplog.records if "H3-V100" in r.message] == [f"[H3-V100] model unchanged: {reason}"]
     assert program_wide() == BEFORE
 
 
@@ -49,6 +54,7 @@ def test_without_cuda_returns_the_same_model_and_says_so_once(repo, nodes, model
 def test_other_card_or_model(repo, nodes, model, monkeypatch, caplog, capability, reason):
     import torch
     node = importlib.import_module(repo.__name__ + ".h3_node")
+    monkeypatch.setattr(node.sys, "platform", "linux")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *a: capability)
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda *a: "Some card")
