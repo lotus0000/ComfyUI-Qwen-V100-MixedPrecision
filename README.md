@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Custom nodes that make Qwen Image, Qwen Image 2.1, Qwen Rapid, and MiniMax-H3 image to video faster in ComfyUI on an NVIDIA Tesla V100 (Volta, sm_70).
+Custom nodes that make MiniMax-H3 image to video, Qwen Image, Qwen Image 2.1, and Qwen Rapid faster in ComfyUI on an NVIDIA Tesla V100 (Volta, sm_70).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
@@ -12,11 +12,11 @@ Custom nodes that make Qwen Image, Qwen Image 2.1, Qwen Rapid, and MiniMax-H3 im
 
 | Work | Before | After | Picture |
 | --- | ---: | ---: | --- |
-| Qwen Image 2.1 edit | 43.51 s | 23.53 s | Hard to tell apart (42.7 dB PSNR). |
-| MiniMax-H3 5-second clip | 590 s | 127 s | As close to full precision as plain ComfyUI (38.2 dB against 36.9 dB PSNR), not bit-identical. |
-| Qwen Rapid | 92.1 s | 64.7 s | Normal picture, no NaN or black output. |
+| MiniMax-H3 5-second clip | 590&nbsp;s | 127&nbsp;s | As close to full precision as plain ComfyUI (38.2 dB against 36.9 dB PSNR), not bit-identical. |
+| Qwen Image 2.1 edit | 43.51&nbsp;s | 23.53&nbsp;s | Hard to tell apart (42.7 dB PSNR). |
+| Qwen Rapid | 92.1&nbsp;s | 64.7&nbsp;s | Normal picture, no NaN or black output. |
 
-Before is FP16 for Qwen Image 2.1 edit, plain ComfyUI 0.38.0 for MiniMax-H3 (it computes in FP32 on this card), and FP32 for Qwen Rapid. Full tables: [docs/benchmarks.md](docs/benchmarks.md).
+Before is plain ComfyUI 0.38.0 for MiniMax-H3 (it computes in FP32 on this card), FP16 for Qwen Image 2.1 edit, and FP32 for Qwen Rapid. Full tables: [docs/benchmarks.md](docs/benchmarks.md).
 
 The same MiniMax-H3 clip without and with the node, same seed ([MP4 with sound](docs/images/h3_comparison.mp4)):
 
@@ -37,17 +37,17 @@ This pack needs no extra Python package and no compiler. MiniMax-H3 as a GGUF fi
 
 ## Use
 
-**Qwen Image 2.1 edit.**
-
-Load model (FP16 compute) → optional LoRA → `Qwen Image 2.1 Cache` → **Qwen Image 2.1 TeaCache (V100)** → KSampler
-
-Replace `Text Encode Qwen Image 2.1` with **`Text Encode Qwen Image 2.1 (Fast V100)`** (`skip_negative=true` is for `cfg=1.0`; set `skip_negative=false` if `cfg > 1.0`). Insert **`Qwen V100 Mixed Precision`** after the LoRA and before `Qwen Image 2.1 Cache` only if pure FP16 gives NaN, Inf, or a black image.
-
 **MiniMax-H3 image to video.**
 
 Unet Loader (GGUF) → optional LoRAs → **MiniMax-H3 V100 Speed-up** → `BasicGuider` and `BasicScheduler` → `SamplerCustomAdvanced`
 
 Put the node after the last LoRA loader. MODEL in, MODEL out. Leave `enabled` on. The first clip compiles the CUDA kernels by itself, which takes about 2 seconds once. Use a Q4_K_M GGUF file: that is the type the numbers were measured with.
+
+**Qwen Image 2.1 edit.**
+
+Load model (FP16 compute) → optional LoRA → `Qwen Image 2.1 Cache` → **Qwen Image 2.1 TeaCache (V100)** → KSampler
+
+Replace `Text Encode Qwen Image 2.1` with **`Text Encode Qwen Image 2.1 (Fast V100)`** (`skip_negative=true` is for `cfg=1.0`; set `skip_negative=false` if `cfg > 1.0`). Insert **`Qwen V100 Mixed Precision`** after the LoRA and before `Qwen Image 2.1 Cache` only if pure FP16 gives NaN, Inf, or a black image.
 
 **Qwen Rapid / Qwen Image.**
 

@@ -88,6 +88,6 @@ ComfyUI moves part of the model to system memory when a clip needs the room, so 
 
 | Work | Before | After |
 | --- | ---: | ---: |
-| Qwen Image 2.1 edit | 43.51 s | 23.53 s |
 | MiniMax-H3 5-second clip | 590 s | 127 s |
+| Qwen Image 2.1 edit | 43.51 s | 23.53 s |
 | Qwen Rapid | 92.1 s | 64.7 s |

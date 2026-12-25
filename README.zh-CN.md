@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-给 NVIDIA Tesla V100（Volta，sm_70）用的 ComfyUI 加速节点，加快 Qwen Image、Qwen Image 2.1、Qwen Rapid 和 MiniMax-H3 图生视频。
+给 NVIDIA Tesla V100（Volta，sm_70）用的 ComfyUI 加速节点，加快 MiniMax-H3 图生视频、Qwen Image、Qwen Image 2.1 和 Qwen Rapid。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-zh-dark.svg">
@@ -12,11 +12,11 @@
 
 | 任务 | 加速前 | 加速后 | 画质 |
 | --- | ---: | ---: | --- |
-| Qwen Image 2.1 图像编辑 | 43.51 秒 | 23.53 秒 | 肉眼几乎看不出差别（PSNR 42.7 dB）。 |
-| MiniMax-H3 5 秒视频 | 590 秒 | 127 秒 | 与 FP32 全精度的接近程度不输原版 ComfyUI（PSNR 38.2 dB，原版 36.9 dB），但不是逐位相同。 |
-| Qwen Rapid | 92.1 秒 | 64.7 秒 | 画面正常，没有 NaN 或黑图。 |
+| MiniMax-H3 5 秒视频 | 590&nbsp;秒 | 127&nbsp;秒 | 与 FP32 全精度的接近程度不输原版 ComfyUI（PSNR 38.2 dB，原版 36.9 dB），但不是逐位相同。 |
+| Qwen Image 2.1 图像编辑 | 43.51&nbsp;秒 | 23.53&nbsp;秒 | 肉眼几乎看不出差别（PSNR 42.7 dB）。 |
+| Qwen Rapid | 92.1&nbsp;秒 | 64.7&nbsp;秒 | 画面正常，没有 NaN 或黑图。 |
 
-加速前分别是：Qwen Image 2.1 编辑用 FP16，MiniMax-H3 用原版 ComfyUI 0.38.0（在这张卡上默认按 FP32 计算），Qwen Rapid 用 FP32。完整表格见 [docs/benchmarks.md](docs/benchmarks.md)。
+加速前分别是：MiniMax-H3 用原版 ComfyUI 0.38.0（在这张卡上默认按 FP32 计算），Qwen Image 2.1 编辑用 FP16，Qwen Rapid 用 FP32。完整表格见 [docs/benchmarks.md](docs/benchmarks.md)。
 
 同一段 MiniMax-H3 视频，相同 seed，左边不用节点，右边使用节点（[带声音的 MP4](docs/images/h3_comparison.mp4)）：
 
@@ -37,17 +37,17 @@ git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 
 ## 用法
 
-### Qwen Image 2.1 图像编辑
-
-加载模型（FP16 计算） → 可选 LoRA → `Qwen Image 2.1 Cache` → **Qwen Image 2.1 TeaCache (V100)** → KSampler
-
-把 `Text Encode Qwen Image 2.1` 换成 **`Text Encode Qwen Image 2.1 (Fast V100)`**。`skip_negative=true` 用于 `cfg=1.0`；若 `cfg > 1.0`，把 `skip_negative` 设为 `false`。只有纯 FP16 出现 NaN、Inf 或黑图时，才在 LoRA 之后、`Qwen Image 2.1 Cache` 之前插入 **`Qwen V100 Mixed Precision`**。
-
 ### MiniMax-H3 图生视频
 
 Unet Loader (GGUF) → 可选 LoRA → **MiniMax-H3 V100 Speed-up** → `BasicGuider` 和 `BasicScheduler` → `SamplerCustomAdvanced`
 
 节点接在最后一个 LoRA 之后。输入 MODEL，输出 MODEL。保持 `enabled` 打开。第一次生成时会自动编译 CUDA 内核，约 2 秒，只需一次。请使用 Q4_K_M 的 GGUF 文件，上面的数据就是用它测的。
+
+### Qwen Image 2.1 图像编辑
+
+加载模型（FP16 计算） → 可选 LoRA → `Qwen Image 2.1 Cache` → **Qwen Image 2.1 TeaCache (V100)** → KSampler
+
+把 `Text Encode Qwen Image 2.1` 换成 **`Text Encode Qwen Image 2.1 (Fast V100)`**。`skip_negative=true` 用于 `cfg=1.0`；若 `cfg > 1.0`，把 `skip_negative` 设为 `false`。只有纯 FP16 出现 NaN、Inf 或黑图时，才在 LoRA 之后、`Qwen Image 2.1 Cache` 之前插入 **`Qwen V100 Mixed Precision`**。
 
 ### Qwen Rapid / Qwen Image
 

@@ -1,7 +1,7 @@
 [project]
 name = "tesla-v100-speedup"
 version = "1.0.0"
-description = "Faster Qwen Image, Qwen Image 2.1, Qwen Rapid, and MiniMax-H3 image to video in ComfyUI on an NVIDIA Tesla V100."
+description = "Faster MiniMax-H3 image to video, Qwen Image, Qwen Image 2.1, and Qwen Rapid in ComfyUI on an NVIDIA Tesla V100."
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []
