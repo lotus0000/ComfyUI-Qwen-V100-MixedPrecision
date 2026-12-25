@@ -2,12 +2,14 @@
 
 ComfyUI evicts the (non-dynamic) GGUF UNet to make room for the text encoder, copies 19 GB to system RAM and back for
 every clip. The text encoder and the VAEs use dynamic VRAM: they stream whatever does not fit, so they can work in the
-space that is left. Any other model still evicts the UNet as usual. H3_V100_RESIDENT=0 or the OFF file switches this off.
+space that is left. Any other model still evicts the UNet as usual. A changed LoRA set is exchanged in place instead of
+reloading the UNet. H3_V100_RESIDENT=0 or the OFF file switches this off.
 """
 import functools
 import threading
 
 import comfy.model_management as mm
+import comfy.utils
 
 from . import flag
 
@@ -17,6 +19,38 @@ _state = threading.local()
 
 def _name(patcher):
     return type(getattr(patcher, "model", None)).__name__
+
+
+def _swap_loras(m):
+    """Exchange the LoRA set of a loaded GGUF UNet in place.
+
+    ComfyUI unloads the whole model to change patches, because it bakes them into ordinary weights. Quantized GGUF
+    weights are never modified: the patches only hang on the tensor and are merged when a layer runs.
+    """
+    model = m.model
+    current = model.current_weight_patches_uuid
+    if current is None or current == m.patches_uuid or model.model_lowvram or model.model_loaded_weight_memory <= 0:
+        return
+    if m.weight_wrapper_patches or m.forced_hooks is not None or m.is_dynamic() or any(b.inplace_update for b in m.backup.values()):
+        return
+    params = dict(model.named_parameters())
+    if any(k not in params for k in (*m.patches, *m.backup)):
+        return
+    for p in params.values():
+        if getattr(p, "patches", None):
+            p.patches = []
+    # The few ordinary weights a LoRA touches are baked: put the originals back, then let ComfyUI bake the new set.
+    originals = dict(m.backup)
+    m.backup.clear()
+    for k, b in originals.items():
+        comfy.utils.set_attr_param(model, k, b.weight if k in m.patches else b.weight.to(m.load_device))
+    for k, patches in m.patches.items():
+        kind = getattr(getattr(params[k], "tensor_type", None), "name", None)
+        if k in originals or kind in (None, "F32", "F16"):
+            m.patch_weight_to_device(k, device_to=m.load_device)
+        else:
+            params[k].patches = [(patches, k)]
+    model.current_weight_patches_uuid = m.patches_uuid
 
 
 def install():
@@ -29,6 +63,10 @@ def install():
         models = list(models)
         before = getattr(_state, "aux", False)
         _state.aux = bool(models) and flag("H3_V100_RESIDENT") and all(_name(m) in AUX for m in models)
+        if _state.aux is False and flag("H3_V100_RESIDENT"):
+            for m in models:
+                if _name(m) == "MiniMaxH3":
+                    _swap_loras(m)
         try:
             return load(models, *args, **kwargs)
         finally:

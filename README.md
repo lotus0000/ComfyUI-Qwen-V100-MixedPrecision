@@ -128,7 +128,7 @@ What it does:
 - **Weights:** Q4_K is dequantized and the LoRA delta added in FP32, then rounded to FP16 once. ComfyUI-GGUF works in FP16 and rounds after every LoRA.
 - **AdaLN projections** (40 % of the checkpoint) depend only on the timestep, so their output is computed once and cached: 6.8 GB less VRAM.
 - **Norm + modulation, q/k norm + RoPE, SwiGLU, gated residual:** one pass each. The residual stream stays in FP32.
-- **Residency:** the UNet stays in VRAM while its own text encoder and VAEs load.
+- **Residency:** the UNet stays in VRAM while its own text encoder and VAEs load, and a changed LoRA set is exchanged in place instead of reloading the whole UNet.
 
 Accuracy against a full FP32 render of the same seeds (three clips):
 
@@ -138,7 +138,7 @@ Accuracy against a full FP32 render of the same seeds (three clips):
 | 2 | `24.1 dB` | `32.3 dB` | `0.787` | `0.961` |
 | 3 | `26.0 dB` | `31.8 dB` | `0.847` | `0.938` |
 
-The same seed therefore gives a slightly different clip than before, closer to what the FP32 model would draw.
+The same seed therefore gives a slightly different clip than before. A four-step sampler amplifies tiny rounding differences, and a seed can sit between two outcomes: clip 1 is such a case, so its jump overstates the gain. The steadier measure is the error per transformer block on captured inputs (8 blocks, 4 steps, against FP32): lower in all 32 cases, on average about a third of the previous error.
 
 Build and use (needs `nvcc` from CUDA 11 or 12; CUDA 13 dropped `sm_70`):
 
