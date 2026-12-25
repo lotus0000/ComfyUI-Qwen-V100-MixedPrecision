@@ -472,7 +472,7 @@ def patch(patched, dm, prefix="diffusion_model."):
             key = f"{prefix}blocks.{i}.adaln_proj.linear."
             if key + "bias" in patched.patches:
                 continue
-            if isinstance(o, CachedAdaln):      # another clone is loaded right now
+            if type(o).__name__ == CachedAdaln.__name__:    # another clone is loaded right now, maybe from another copy of this code
                 o = o._o[0]
             elif not hasattr(o.linear, "is_ggml_quantized") or getattr(o.linear.weight, "tensor_type", None) is None:
                 continue                        # other loaders stream these weights themselves
