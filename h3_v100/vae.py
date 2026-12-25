@@ -1,7 +1,7 @@
 """Fast path for the transformer decoder of the MiniMax-H3 video VAE (FP16 weights) on Volta.
 
 Same weights, tiles and blending. FP16 tensor-core inputs with FP32 accumulation and an FP32 residual stream replace
-the all-FP16 maths, so rounding error goes down, not up. H3_V100_FAST_VAE=0 or the OFF file switches it off.
+the all-FP16 maths, so rounding error goes down, not up. Only workflows with an enabled node get it. H3_V100_FAST_VAE=0 or the OFF file switches it off.
 """
 import logging
 
@@ -10,7 +10,8 @@ import torch
 import comfy.model_management as mm
 import comfy.ops
 
-from . import _Segs, _gate, _norm_mod, _ok, _p, _stream, FP16_SAFE, available, flag, lib
+from .active import active
+from . import _gate, _norm_mod, _ok, _p, _stream, FP16_SAFE, _segs, available, flag, lib, usable
 
 
 class _Overflow(Exception):
@@ -42,7 +43,7 @@ def _decode_blocks(dec, h, rope):
     b, s, c = h.shape
     x = h.reshape(b * s, c).float()
     rope = rope[:1].float().contiguous()
-    segs = _Segs([(0, b * s, 0)])
+    segs = _segs([(0, b * s, 0)])
     zero = torch.zeros((1, c), device=x.device)
     peak = torch.zeros(1, device=x.device)       # relative to the safe range; checked once at the end
 
@@ -80,7 +81,7 @@ def install():
     def forward(self, x):
         block = self.transformer_blocks[0]
         w = block.attn.to_qkv.weight
-        if (not flag("H3_V100_FAST_VAE") or x.dtype != torch.float16 or not x.is_cuda or isinstance(w, comfy.ops.QuantizedTensor) or block.attn.dim_head != 64
+        if (not flag("H3_V100_FAST_VAE") or not active() or not usable(x) or x.dtype != torch.float16 or isinstance(w, comfy.ops.QuantizedTensor) or block.attn.dim_head != 64
                 or torch.is_grad_enabled() and x.requires_grad):
             return original(self, x)
         # everything around the blocks is the upstream code

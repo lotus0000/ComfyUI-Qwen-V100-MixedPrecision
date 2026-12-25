@@ -1,12 +1,12 @@
 """Fast MiniMax-H3 DiT path for Volta (sm_70): fused CUDA kernels, cached AdaLN output, on-GPU LoRA factors.
 
-Keeps the numerics policy of the mixed-precision patch (FP16 tensor-core inputs, FP32 accumulation, FP32 residual
-stream) and the same GGUF weights. Only the implementation changes:
+FP16 tensor-core inputs, FP32 accumulation and an FP32 residual stream, as in mixed.py, with the same weights. Only the
+implementation changes:
   * Q4_K weights: dequantize + add the LoRA delta in FP32, then round once to FP16
   * attention: a WMMA kernel tuned for head dim 128 and long sequences
   * norm + modulation, q/k norm + RoPE, SwiGLU, gated residual: one pass each
-  * AdaLN projections (40 % of the checkpoint) depend only on the timestep: computed once, then reused
-Off switches: create a file named OFF next to this one (works at once, no restart), or set H3_V100_FAST=0.
+  * AdaLN projections (40 % of the checkpoint) depend only on the timestep: computed once, then reused (GGUF only)
+Switches for testing: a file named OFF next to this one (works at once, no restart) or H3_V100_FAST=0.
 Single parts: H3_V100_FAST_BLOCKS=0, H3_V100_ADALN_CACHE=0, H3_V100_FAST_VAE=0, H3_V100_RESIDENT=0.
 """
 import contextlib
@@ -15,10 +15,14 @@ import hashlib
 import logging
 import os
 import types
+import uuid
 
 import torch
 
 import comfy.model_management as mm
+import comfy.ops
+
+from . import kernels
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FP16_SAFE = 32768.0
@@ -40,35 +44,44 @@ def persistent():
         return contextlib.nullcontext()
 
 
-_lib = None
+_lib, _why = None, None
 
 
 def lib():
-    global _lib
+    """The compiled kernels; raises kernels.Unavailable. A failure is remembered for the session."""
+    global _lib, _why
     if _lib is None:
-        L = ctypes.CDLL(os.path.join(HERE, "libh3v100.so"))
-        P, I, F, Q = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_int64
-        L.h3_attn.argtypes = [P, P, P, P, Q, Q, Q, Q, I, I, I, F, I, I, Q, Q, P]
-        L.h3_dq4k.argtypes = [P, P, P, F, Q, I, P]
-        L.h3_norm_mod.argtypes = [P, P, P, P, P, P, I, I, F, I, P, P, P]
-        L.h3_gate.argtypes = [P, P, P, P, F, I, I, I, P, P, P]
-        L.h3_swiglu.argtypes = [P, P, P, P, I, I, P]
-        L.h3_qkv.argtypes = [P, P, P, P, P, I, P, P, P, P, Q, Q, Q, I, I, I, I, F, P]
-        _lib = L
+        if _why is None:
+            try:
+                _lib = kernels.Kernels()
+                return _lib
+            except (kernels.Unavailable, OSError, AttributeError) as e:
+                _why = str(e)
+        raise kernels.Unavailable(_why)
     return _lib
 
 
+def is_volta(device=None):
+    return torch.cuda.is_available() and tuple(torch.cuda.get_device_capability(device)) == (7, 0)
+
+
 def available():
-    if not flag("H3_V100_FAST"):
-        return False
-    if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (7, 0):
+    if not flag("H3_V100_FAST") or not is_volta():
         return False
     try:
         lib()
         return True
-    except OSError as e:
-        logging.warning("[H3-V100] fast kernels not built (%s); using the PyTorch path. Run h3_v100/build.sh", e)
+    except kernels.Unavailable:
         return False
+
+
+def why_not():
+    return _why
+
+
+def usable(x):
+    """Kernels run on PyTorch's current device only."""
+    return x.is_cuda and x.device.index == torch.cuda.current_device() and is_volta(x.device)
 
 
 def _p(t):
@@ -119,13 +132,35 @@ def _pack_lora(factors, device):
 
 
 class Weights:
-    """FP16 weights of the GGUF layers, rebuilt on demand; LoRA factors stay on the GPU."""
+    """FP16 weights, rebuilt on demand; LoRA factors of Q4_K layers stay on the GPU.
+
+    Q4_K uses the fused kernel. Other GGUF types and float safetensors come from the loader's own, slower code."""
 
     def __init__(self):
         self.lora = {}
 
     def clear(self):
         self.lora.clear()
+
+    @staticmethod
+    def supports(layer):
+        """False for quantized safetensors: those layers bring their own maths (and maybe rotated weights)."""
+        w = getattr(layer, "weight", None)
+        if w is None or layer.bias is not None:
+            return False
+        if hasattr(layer, "is_ggml_quantized"):
+            return True
+        return hasattr(layer, "comfy_cast_weights") and getattr(layer, "tensor_class", None) is None and not isinstance(w, comfy.ops.QuantizedTensor) and w.is_floating_point()
+
+    def mm(self, layer, x):
+        """x @ weight.T + LoRA, FP16 in, FP32 out."""
+        if hasattr(layer, "is_ggml_quantized"):
+            return _mm(x, self.get(layer, x.device))
+        w, bias, stream = comfy.ops.cast_bias_weight(layer, dtype=torch.float16, device=x.device, bias_dtype=torch.float32, offloadable=True)
+        try:
+            return _mm(x, w)
+        finally:
+            comfy.ops.uncast_bias_weight(layer, w, bias, stream)
 
     def get(self, layer, device):
         w = layer.weight
@@ -165,18 +200,19 @@ def _mm(x, w):
 
 # ---------------------------------------------------------------- block
 
-class _Segs:
-    def __init__(self, segments):
-        self.n = len(segments)
-        self.end = (ctypes.c_int * self.n)(*[b for _, b, _ in segments])
-        self.row = (ctypes.c_int * self.n)(*[int(r) for _, _, r in segments])
+def _segs(segments):
+    s = kernels.Segs()
+    s.n = len(segments)
+    for i, (_, end, row) in enumerate(segments):
+        s.end[i], s.row[i] = end, int(row)
+    return s
 
 
 def _norm_mod(x, w, shift, scale, segs, eps):
     n, c = x.shape
     out = torch.empty((n, c), dtype=torch.float16, device=x.device)
     amax = torch.zeros(1, device=x.device)
-    _ok(lib().h3_norm_mod(_p(x), _p(w), _p(shift), _p(scale), _p(out), _p(amax), n, c, eps, segs.n, segs.end, segs.row, _stream(x)), "norm_mod")
+    _ok(lib().h3_norm_mod(_p(x), _p(w), _p(shift), _p(scale), _p(out), _p(amax), n, c, eps, segs, _stream(x)), "norm_mod")
     return out, amax
 
 
@@ -213,7 +249,7 @@ def attention(qkv, rope, qw, kw, heads, eps, stats=None):
 
 
 def _gate(x, y, gate, ys, segs, bias=None):
-    _ok(lib().h3_gate(_p(x), _p(y), None if bias is None else _p(bias), _p(gate), ys, x.shape[0], x.shape[1], segs.n, segs.end, segs.row, _stream(x)), "gate")
+    _ok(lib().h3_gate(_p(x), _p(y), None if bias is None else _p(bias), _p(gate), ys, x.shape[0], x.shape[1], segs, _stream(x)), "gate")
 
 
 def make_block_forward(block, weights, original):
@@ -224,38 +260,35 @@ def make_block_forward(block, weights, original):
 
     def forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention_override=None, **kw):
         if (not flag("H3_V100_FAST_BLOCKS") or attention_override is not None or kw.get("attention") is not None or x.dtype != torch.float32 or not x.is_contiguous()
-                or len(mod_segments) > 64 or any(torch.is_tensor(r) for _, _, r in mod_segments)):
+                or not usable(x) or len(mod_segments) > kernels.MAXSEG or any(torch.is_tensor(r) for _, _, r in mod_segments)):
             if attention_override is not None:
                 kw["attention"] = attention_override
             return original(x, t_emb, mod_segments, rope_freqs, transformer_options=transformer_options, **kw)
-        dev, segs = x.device, _Segs(mod_segments)
+        dev, segs = x.device, _segs(mod_segments)
         shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = (t.contiguous() for t in self.adaln_proj(t_emb))
         stats = transformer_options.get("h3_v100_stats")
         # attention
         h, amax = _norm_mod(x, cast(self.norm1.weight, x), shift_a, scale_a, segs, self.norm1.eps)
-        w = weights.get(attn.qkv_proj, dev)
         s = 1.0
         if not float(amax) <= FP16_SAFE:
             h, s = _rescale(_mod_fp32(x, self.norm1, shift_a, scale_a, mod_segments))
-        y = _mm(h, w)
-        del w, h
+        y = weights.mm(attn.qkv_proj, h)
+        del h
         if s != 1.0:
             y.mul_(s)
         o, vs = attention(y, rope_freqs, cast(attn.q_norm.weight, x), cast(attn.k_norm.weight, x), attn.heads, attn.q_norm.eps, stats)
         del y
-        w = weights.get(attn.out_proj, dev)
-        y = _mm(o, w)
-        del w, o
+        y = weights.mm(attn.out_proj, o)
+        del o
         _gate(x, y, gate_a, vs, segs)
         del y
         # mlp
         h, amax = _norm_mod(x, cast(self.norm2.weight, x), shift_m, scale_m, segs, self.norm2.eps)
-        w = weights.get(mlp.fc1, dev)
         s = 1.0
         if not float(amax) <= FP16_SAFE:
             h, s = _rescale(_mod_fp32(x, self.norm2, shift_m, scale_m, mod_segments))
-        y = _mm(h, w)
-        del w, h
+        y = weights.mm(mlp.fc1, h)
+        del h
         if s != 1.0:
             y.mul_(s)
         f = y.shape[1] // 2
@@ -267,9 +300,8 @@ def make_block_forward(block, weights, original):
             g, u = y.chunk(2, dim=-1)
             h, s = _rescale(torch.nn.functional.silu(g).mul_(u))
         del y
-        w = weights.get(mlp.fc2, dev)
-        y = _mm(h, w)
-        del w, h
+        y = weights.mm(mlp.fc2, h)
+        del h
         _gate(x, y, gate_m, s, segs)
         return x
 
@@ -310,10 +342,13 @@ def _patch_ident(patches):
 
 
 class AdalnStore:
-    """(weights, patches, timestep embedding) -> projection output, in RAM and on disk."""
-    LIMIT = 50 * 8        # eight timesteps, about 0.5 GB
-    data, dirty, loaded, last = {}, False, False, (None, None)
-    path = os.path.join(HERE, "cache", "adaln.pt")
+    """(weights, patches, timestep embedding) -> projection output, in RAM; the most recent ones also on disk."""
+    LIMIT, ON_DISK = 50 * 24, 50 * 8        # timesteps: about 1.4 GB of RAM at most, 0.5 GB of disk
+    data, used, dirty, loaded, last, run = {}, {}, False, False, (None, None), 0
+
+    @classmethod
+    def path(cls):
+        return os.path.join(kernels.cache_dir(), "adaln.pt")
 
     @classmethod
     def sig(cls, t_emb):
@@ -326,56 +361,79 @@ class AdalnStore:
         if not cls.loaded:
             cls.loaded = True
             try:
-                if os.path.exists(cls.path):
-                    cls.data.update(torch.load(cls.path, map_location="cpu", weights_only=True))
+                if os.path.exists(cls.path()):
+                    cls.data.update(torch.load(cls.path(), map_location="cpu", weights_only=True))
             except Exception as e:
                 logging.warning("[H3-V100] ignoring unreadable AdaLN cache: %s", e)
-        return cls.data.get(key)
+        v = cls.data.get(key)
+        if v is not None:
+            cls.used[key] = cls.run
+        return v
 
     @classmethod
     def put(cls, key, value):
-        while len(cls.data) >= cls.LIMIT:
-            cls.data.pop(next(iter(cls.data)))
-        cls.data[key] = value.cpu()
+        if len(cls.data) >= cls.LIMIT:
+            old = [k for k in cls.data if cls.used.get(k, -1) < cls.run]
+            if not old:
+                return                      # one run with more timesteps than fit: the rest is computed every time
+            for k in old:
+                del cls.data[k]
+        cls.data[key], cls.used[key] = value.cpu(), cls.run
         cls.dirty = True
 
     @classmethod
-    def save(cls):
+    def end_run(cls):
         cls.last = (None, None)
+        cls.run += 1
         if not cls.dirty:
             return
         cls.dirty = False
+        keep = sorted(cls.data, key=lambda k: cls.used.get(k, -1))[-cls.ON_DISK:]
         try:
-            os.makedirs(os.path.dirname(cls.path), exist_ok=True)
-            torch.save(cls.data, cls.path + ".tmp")
-            os.replace(cls.path + ".tmp", cls.path)
-        except OSError as e:
+            os.makedirs(os.path.dirname(cls.path()), exist_ok=True)
+            torch.save({k: cls.data[k] for k in keep}, cls.path() + ".tmp")
+            os.replace(cls.path() + ".tmp", cls.path())
+        except (OSError, RuntimeError) as e:
             logging.warning("[H3-V100] AdaLN cache not saved: %s", e)
 
 
 class CachedAdaln(torch.nn.Module):
     """Stands in for AdalnProj. The real projection stays on the CPU and only runs for timesteps not seen before."""
 
-    def __init__(self, original, patches, key):
+    def __init__(self, original, patches, key, model):
         super().__init__()
-        self._o = (original,)      # in a tuple: not registered, so the patcher neither loads nor counts it
+        self._o = (original, model)      # in a tuple: not registered, so the patcher neither loads nor counts it
         self.expand, self.patches, self.key = original.expand, patches, key
         self.ident, self.gpu = None, {}
 
+    def _later_patches(self):
+        """Patches of LoRA loaders placed after the node."""
+        patcher = getattr(self._o[1], "current_patcher", None)
+        return patcher.patches.get(self.key, []) if patcher is not None else []
+
+    def _compute(self, t_emb, patches):
+        o = self._o[0]
+        o.linear.weight.patches = [(patches, self.key)] if patches else []
+        try:
+            return type(o).forward(o, t_emb)
+        finally:
+            o.linear.weight.patches = []
+
     def forward(self, t_emb):
+        later = self._later_patches()
+        if later:
+            return self._compute(t_emb, self.patches + later)
         sig = AdalnStore.sig(t_emb)
         v = self.gpu.get(sig)
         return v if v is not None else self._fill(sig, t_emb)
 
     def _fill(self, sig, t_emb):
         with persistent():
-            o = self._o[0]
             if self.ident is None:
-                self.ident = _weight_ident(o.linear) + _patch_ident(self.patches)
+                self.ident = _weight_ident(self._o[0].linear) + _patch_ident(self.patches)
             v = AdalnStore.get(self.ident + sig)
             if v is None:
-                o.linear.weight.patches = [(self.patches, self.key)] if self.patches else []
-                v = torch.cat(type(o).forward(o, t_emb), dim=-1)
+                v = torch.cat(self._compute(t_emb, self.patches), dim=-1)
                 AdalnStore.put(self.ident + sig, v)
             v = tuple(t.contiguous() for t in v.to(t_emb.device).chunk(self.expand, dim=-1))
             if len(self.gpu) >= 8:
@@ -386,12 +444,16 @@ class CachedAdaln(torch.nn.Module):
 
 def patch(patched, dm, prefix="diffusion_model."):
     """Install the fast path on a cloned ModelPatcher. Returns a description for the log."""
+    import comfy.patcher_extension as pe
     weights = Weights()
     done, adaln = [], []
     if flag("H3_V100_FAST_BLOCKS"):
+        fast = 0
         for i, block in enumerate(dm.blocks):
-            patched.add_object_patch(f"{prefix}blocks.{i}.forward", make_block_forward(block, weights, types.MethodType(type(block).forward, block)))
-        done.append("fused blocks")
+            if all(Weights.supports(x) for x in (block.attn.qkv_proj, block.attn.out_proj, block.mlp.fc1, block.mlp.fc2)) and block.attn.head_dim == 128:
+                patched.add_object_patch(f"{prefix}blocks.{i}.forward", make_block_forward(block, weights, types.MethodType(type(block).forward, block)))
+                fast += 1
+        done.append(f"{fast} of {len(dm.blocks)} blocks on the fused kernels")
     if flag("H3_V100_ADALN_CACHE") and not dm.use_adaln_curves:
         saved = 0
         for i, block in enumerate(dm.blocks):
@@ -401,25 +463,24 @@ def patch(patched, dm, prefix="diffusion_model."):
                 continue
             if isinstance(o, CachedAdaln):      # another clone is loaded right now
                 o = o._o[0]
+            elif not hasattr(o.linear, "is_ggml_quantized") or getattr(o.linear.weight, "tensor_type", None) is None:
+                continue                        # other loaders stream these weights themselves
             else:
                 saved += mm.module_size(o)
             key += "weight"
             p = patched.patches.pop(key, [])
-            adaln.append(CachedAdaln(o, p, key))
+            adaln.append(CachedAdaln(o, p, key, patched.model))
             patched.add_object_patch(f"{prefix}blocks.{i}.adaln_proj", adaln[-1])
-        patched.size = max(1, mm.module_size(patched.model) - saved)
-        done.append(f"AdaLN cache ({saved / 2**30:.1f} GB kept out of VRAM)")
-    import comfy.patcher_extension as pe
+        if adaln:
+            patched.size = max(1, mm.module_size(patched.model) - saved)
+            # The projections are not loaded any more, so this is another set of weights than the unpatched model's.
+            patched.patches_uuid = uuid.uuid5(uuid.NAMESPACE_OID, f"h3_v100 {patched.patches_uuid}")
+            done.append("AdaLN outputs cached")
 
     def release(*args, **kwargs):
         weights.clear()
         for m in adaln:
             m.gpu.clear()
     patched.add_callback(pe.CallbacksMP.ON_DETACH, release)
-
-    def wrapper(executor, *a, **k):
-        out = executor(*a, **k)
-        AdalnStore.save()
-        return out
-    patched.add_wrapper_with_key(pe.WrappersMP.DIFFUSION_MODEL, "h3_v100_fast", wrapper)
+    patched.add_callback(pe.CallbacksMP.ON_CLEANUP, lambda *a, **k: AdalnStore.end_run())
     return ", ".join(done), weights
