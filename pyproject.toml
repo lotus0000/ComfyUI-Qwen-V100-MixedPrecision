@@ -1,0 +1,21 @@
+[project]
+name = "tesla-v100-speedup"
+version = "1.0.0"
+description = "Faster Qwen Image, Qwen Image 2.1, Qwen Rapid, and MiniMax-H3 image to video in ComfyUI on an NVIDIA Tesla V100."
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+    "Operating System :: POSIX :: Linux",
+    "Environment :: GPU :: NVIDIA CUDA",
+]
+
+[project.urls]
+Repository = "https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision"
+Documentation = "https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision/blob/main/docs/how-it-works.md"
+"Bug Tracker" = "https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision/issues"
+
+[tool.comfy]
+PublisherId = "lotus0000"
+DisplayName = "Tesla V100 Speed-up (Qwen Image, MiniMax-H3)"
+requires-comfyui = ">=0.37.0"
