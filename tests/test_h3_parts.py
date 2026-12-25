@@ -63,3 +63,35 @@ def test_adaln_store(part, monkeypatch, tmp_path):
     assert torch.load(tmp_path / "adaln.pt", weights_only=True).keys() == {"new"}
     Store.data, Store.loaded = {}, False
     assert Store.get("new") == 1
+
+
+@pytest.mark.parametrize("prompt, kept", [
+    ({"1": {"class_type": "VAEDecode", "inputs": {}}}, False),
+    ({"1": {"class_type": "VAEDecode", "inputs": {}}, "2": {"class_type": "MiniMaxH3V100", "inputs": {"enabled": False}}}, False),
+    ({"1": {"class_type": "VAEDecode", "inputs": {}}, "2": {"class_type": "MiniMaxH3V100", "inputs": {"enabled": True}}}, True),
+])
+def test_unet_only_stays_loaded_in_a_workflow_with_the_node(part, monkeypatch, prompt, kept):
+    """A UNet that went through the node earlier, and then a workflow that loads the video VAE."""
+    residency, active = part("h3_v100.residency"), part("h3_v100.active")
+    mm = residency.mm
+
+    def patcher(name, marked):
+        inner = type(name, (), {})()
+        return type("Patcher", (), {"model": inner, "is_dead": lambda self: False, "get_attachment": lambda self, key: marked})()
+    unet, vae = patcher("MiniMaxH3", True), patcher("MiniMaxH3VideoVAE", None)
+    loaded = type("Loaded", (), {"model": unet, "is_dead": lambda self: False})()
+    seen = []
+    monkeypatch.setattr(mm, "current_loaded_models", [loaded])
+    monkeypatch.setattr(mm, "free_memory", lambda memory, device, keep_loaded=[], *a, **k: seen.append(list(keep_loaded)))
+    monkeypatch.setattr(mm, "load_models_gpu", lambda models, *a, **k: mm.free_memory(1, "cuda", keep_loaded=[]))
+    monkeypatch.setattr(active, "running_prompt", lambda: prompt)
+    residency.install()
+    mm.load_models_gpu([vae])
+    assert seen == [[loaded] if kept else []]
+
+
+def test_slices_cover_everything(part):
+    mixed = part("h3_v100.mixed")
+    for n in (1, 8192, 8193, 18870, 60000):
+        parts = mixed.slices(torch.arange(n))
+        assert max(len(p) for p in parts) <= 8192 and torch.equal(torch.cat(parts), torch.arange(n))

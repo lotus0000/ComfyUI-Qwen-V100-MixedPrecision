@@ -75,6 +75,21 @@ def attention_forward(self, x, rope_freqs=None, transformer_options={}):
     return out if scale is None else out.mul_(scale)
 
 
-def mlp_forward(self, x, *args, **kwargs):
+def slices(x, limit=8192):
+    """x cut along the tokens into equal parts of at most `limit`."""
+    return x.chunk(max(1, -(-x.shape[0] // limit)))
+
+
+def _mlp(self, x):
     gate, up = linear(self.fc1, x).chunk(2, dim=-1)
     return linear(self.fc2, F.silu(gate).mul_(up))
+
+
+def mlp_forward(self, x, *args, **kwargs):
+    parts = slices(x)
+    if len(parts) == 1:
+        return _mlp(self, x)
+    out = torch.empty_like(x, dtype=torch.float32)
+    for part, target in zip(parts, slices(out)):
+        target.copy_(_mlp(self, part))
+    return out

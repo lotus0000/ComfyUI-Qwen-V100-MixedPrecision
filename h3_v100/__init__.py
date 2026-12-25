@@ -152,15 +152,22 @@ class Weights:
             return True
         return hasattr(layer, "comfy_cast_weights") and getattr(layer, "tensor_class", None) is None and not isinstance(w, comfy.ops.QuantizedTensor) and w.is_floating_point()
 
-    def mm(self, layer, x):
-        """x @ weight.T + LoRA, FP16 in, FP32 out."""
+    @contextlib.contextmanager
+    def open(self, layer, device):
+        """The layer's weight in FP16 with its LoRAs."""
         if hasattr(layer, "is_ggml_quantized"):
-            return _mm(x, self.get(layer, x.device))
-        w, bias, stream = comfy.ops.cast_bias_weight(layer, dtype=torch.float16, device=x.device, bias_dtype=torch.float32, offloadable=True)
+            yield self.get(layer, device)
+            return
+        w, bias, stream = comfy.ops.cast_bias_weight(layer, dtype=torch.float16, device=device, bias_dtype=torch.float32, offloadable=True)
         try:
-            return _mm(x, w)
+            yield w
         finally:
             comfy.ops.uncast_bias_weight(layer, w, bias, stream)
+
+    def mm(self, layer, x):
+        """x @ weight.T, FP16 in, FP32 out."""
+        with self.open(layer, x.device) as w:
+            return _mm(x, w)
 
     def get(self, layer, device):
         w = layer.weight
@@ -190,9 +197,10 @@ class Weights:
         return out
 
 
-def _mm(x, w):
+def _mm(x, w, y=None):
     """x @ w.T with FP16 inputs and FP32 accumulation. cuBLAS is fastest in slices of about 7k output columns."""
-    y = torch.empty((x.shape[0], w.shape[0]), dtype=torch.float32, device=x.device)
+    if y is None:
+        y = torch.empty((x.shape[0], w.shape[0]), dtype=torch.float32, device=x.device)
     for a in range(0, w.shape[0], 7168):
         torch.mm(x, w[a:a + 7168].t(), out_dtype=torch.float32, out=y[:, a:a + 7168])
     return y
@@ -293,27 +301,30 @@ def make_block_forward(block, weights, original):
         del o
         _gate(x, y, gate_a, vs, segs)
         del y
-        # mlp
+        # mlp, in slices of tokens: the FP32 output of fc1 is by far the largest buffer
         h, amax = _norm_mod(x, cast(self.norm2.weight, x), shift_m, scale_m, segs, self.norm2.eps)
         s = 1.0
         if not float(amax) <= FP16_SAFE:
             h, s = _rescale(_mod_fp32(x, self.norm2, shift_m, scale_m, mod_segments))
-        y = weights.mm(mlp.fc1, h)
-        del h
-        if s != 1.0:
-            y.mul_(s)
-        f = y.shape[1] // 2
-        h = torch.empty((y.shape[0], f), dtype=torch.float16, device=dev)
-        amax = torch.zeros(1, device=dev)
-        _ok(lib().h3_swiglu(_p(y), None, _p(h), _p(amax), y.shape[0], f, _stream(x)), "swiglu")
-        s = 1.0
-        if not float(amax) <= FP16_SAFE:
-            g, u = y.chunk(2, dim=-1)
-            h, s = _rescale(torch.nn.functional.silu(g).mul_(u))
-        del y
-        y = weights.mm(mlp.fc2, h)
-        del h
-        _gate(x, y, gate_m, s, segs)
+        out = torch.empty_like(x)
+        with weights.open(mlp.fc1, dev) as w1, weights.open(mlp.fc2, dev) as w2:
+            for part, target in zip(mixed.slices(h), mixed.slices(out)):
+                y = _mm(part, w1)
+                if s != 1.0:
+                    y.mul_(s)
+                act = torch.empty((y.shape[0], y.shape[1] // 2), dtype=torch.float16, device=dev)
+                amax = torch.zeros(1, device=dev)
+                _ok(lib().h3_swiglu(_p(y), None, _p(act), _p(amax), *act.shape, _stream(x)), "swiglu")
+                rescale = 1.0
+                if not float(amax) <= FP16_SAFE:
+                    g, u = y.chunk(2, dim=-1)
+                    act, rescale = _rescale(torch.nn.functional.silu(g).mul_(u))
+                del y
+                _mm(act, w2, target)
+                if rescale != 1.0:
+                    target.mul_(rescale)
+                del act
+        _gate(x, out, gate_m, 1.0, segs)
         return x
 
     return types.MethodType(forward, block)
