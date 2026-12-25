@@ -1,13 +1,14 @@
 // Dense attention for Volta (sm_70) tensor cores, head dim 128 or 64, many keys.
 //   out = softmax(q k^T * scale) v     FP16 in, FP32 accumulate, FP16 out
-// The caller supplies per-query offsets m so that q.k*scale - m <= ~10.5: exp() then always fits FP16,
-// and the online row maximum (and the rescaling of the accumulated output) is not needed.
+// Online softmax with lazy row offsets: a row starts from the maximum of its first keys, and its offset only moves when a
+// later logit would push exp() past the FP16 range (HEAD). The check is one warp vote per tile; rescaling is rare.
 #include <mma.h>
 #include <cuda_runtime.h>
 #include <cstdint>
 #include <cstring>
 using namespace nvcuda;
 constexpr int WR = 32, NW = 8, BR = WR * NW, T = 16, NT = NW * 32;   // 8 warps x 32 query rows
+constexpr float LOG2E = 1.4426950408889634f, HEAD = 10.5f * LOG2E;   // exp(10.5) < 65504
 using Acc = wmma::fragment<wmma::accumulator, T, T, T, float>;
 using FA = wmma::fragment<wmma::matrix_a, T, T, T, half, wmma::row_major>;
 using FBc = wmma::fragment<wmma::matrix_b, T, T, T, half, wmma::col_major>;
@@ -36,10 +37,10 @@ template <class F> __device__ __forceinline__ void load_dense(F& f, const Pack* 
 }
 
 struct Args {
-  const char *q, *k, *v; const float* m; char* o;   // m: [H, Nq]
+  const char *q, *k, *v; char* o;
   int64_t head_stride, row_stride;                    // bytes, shared by q/k/v
   int64_t o_head_stride, o_row_stride;
-  int H, nq, nk; float scale; int64_t batch_stride, o_batch_stride, m_batch;
+  int H, nq, nk; float scale; int64_t batch_stride, o_batch_stride;
 };
 
 template <int D, int BC>
@@ -69,14 +70,11 @@ __global__ __launch_bounds__(NT, 1) void attn_kernel(Args a) {
     Pack* p = (Pack*)sQ + ((c >> 1) * (BR / T) + (r >> 4)) * TW + (c & 1) * 32 + (r & 15);
     p[0] = ((Pack)x.y << 32) | x.x; p[16] = ((Pack)x.w << 32) | x.z;
   }
-  // per-row offsets of the 4 rows this lane sees (2 tiles x rows r0, r0+2)
+  // the 4 rows this lane sees (2 tiles x rows r0, r0 + 2): offset (log2 units) and sum of the attention weights
   float mo[4], sum[4];
   #pragma unroll
-  for (int i = 0; i < 4; i++) {
-    const int r = q0 + warp * WR + (i >> 1) * T + r0 + 2 * (i & 1);
-    mo[i] = r < a.nq ? a.m[blockIdx.z * a.m_batch + (int64_t)h * a.nq + r] * 1.4426950408889634f : 0.f; sum[i] = 0.f;
-  }
-  const float sc = a.scale * 1.4426950408889634f;
+  for (int i = 0; i < 4; i++) mo[i] = sum[i] = 0.f;
+  const float sc = a.scale * LOG2E;
   Acc O[2][OT];
   #pragma unroll
   for (int i = 0; i < 2; i++) for (int t = 0; t < OT; t++) wmma::fill_fragment(O[i][t], 0.f);
@@ -118,6 +116,41 @@ __global__ __launch_bounds__(NT, 1) void attn_kernel(Args a) {
       #pragma unroll
       for (int i = 0; i < 2; i++) for (int t = 0; t < ST; t++) wmma::mma_sync(S[i][t], qa[i], kb[t], S[i][t]);
     }
+    float top = 0.f;                        // largest unnormalised weight of this lane
+    #pragma unroll
+    for (int i = 0; i < 2; i++) for (int t = 0; t < ST; t++) for (int e = 0; e < 8; e++) S[i][t].x[e] *= sc;
+    if (b0 > 0) {
+      float d = -1e30f;
+      #pragma unroll
+      for (int i = 0; i < 2; i++) for (int t = 0; t < ST; t++) for (int e = 0; e < 8; e++) d = fmaxf(d, S[i][t].x[e] - mo[i * 2 + ((e >> 1) & 1)]);
+      top = d;
+    }
+    if (b0 == 0 || __any_sync(0xffffffffu, top > HEAD)) {
+      float* ws = (float*)sP;               // free until the weights are written
+      #pragma unroll
+      for (int ri = 0; ri < 4; ri++) {
+        float x = -1e30f;
+        #pragma unroll
+        for (int t = 0; t < ST; t++) for (int e = 0; e < 4; e++) x = fmaxf(x, S[ri >> 1][t].x[(e & 1) + (e >> 1) * 4 + (ri & 1) * 2]);
+        ws[lane * 4 + ri] = x;
+      }
+      __syncwarp();
+      float f[4];
+      #pragma unroll
+      for (int ri = 0; ri < 4; ri++) {
+        const int b = lane & ~10;           // lanes that differ only in bits 1 and 3 hold the same rows
+        const float x = fmaxf(fmaxf(ws[b * 4 + ri], ws[(b | 2) * 4 + ri]), fmaxf(ws[(b | 8) * 4 + ri], ws[(b | 10) * 4 + ri]));
+        f[ri] = 1.f;
+        if (b0 == 0) mo[ri] = x;
+        else if (x - mo[ri] > HEAD) { f[ri] = exp2f(mo[ri] - x); mo[ri] = x; }
+        sum[ri] *= f[ri];
+      }
+      __syncwarp();
+      if (b0 > 0) {
+        #pragma unroll
+        for (int i = 0; i < 2; i++) for (int t = 0; t < OT; t++) for (int e = 0; e < 8; e++) O[i][t].x[e] *= f[i * 2 + ((e >> 1) & 1)];
+      }
+    }
     #pragma unroll
     for (int i = 0; i < 2; i++) {
       #pragma unroll
@@ -125,12 +158,13 @@ __global__ __launch_bounds__(NT, 1) void attn_kernel(Args a) {
         #pragma unroll
         for (int j = 0; j < 4; j++) {       // pairs: rows r0 + 2*(j&1), cols c0 + 4*(j>>1)
           const int ri = i * 2 + (j & 1);
-          float p0 = S[i][t].x[2 * j] * sc - mo[ri], p1 = S[i][t].x[2 * j + 1] * sc - mo[ri];
+          float p0 = S[i][t].x[2 * j] - mo[ri], p1 = S[i][t].x[2 * j + 1] - mo[ri];
           asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(p0) : "f"(p0));
           asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(p1) : "f"(p1));
-          sum[ri] += p0; sum[ri] += p1;
+          const half2 p = __floats2half2_rn(p0, p1);
+          sum[ri] += __low2float(p) + __high2float(p);   // of the rounded weights, so the rounding of a dominant one cancels
           const int c = c0 + 4 * (j >> 1);           // [ST key tiles][2 row tiles][4 parts][16 rows]
-          ((half2*)sP)[((t * 2 + i) * TW + (c >> 2) * 16 + r0 + 2 * (j & 1)) * 2 + ((c >> 1) & 1)] = __floats2half2_rn(p0, p1);
+          ((half2*)sP)[((t * 2 + i) * TW + (c >> 2) * 16 + r0 + 2 * (j & 1)) * 2 + ((c >> 1) & 1)] = p;
         }
       }
     }
@@ -161,7 +195,7 @@ __global__ __launch_bounds__(NT, 1) void attn_kernel(Args a) {
     const int b = lane & ~10;
     float s = ws[b * 4 + i] + ws[(b | 2) * 4 + i] + ws[(b | 8) * 4 + i] + ws[(b | 10) * 4 + i];
     float p0; asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(p0) : "f"(-mo[i]));
-    s -= padk * p0;
+    if (padk) s -= padk * __half2float(__float2half_rn(p0));
     sum[i] = 1.f / s;
   }
   __syncwarp();
@@ -185,10 +219,10 @@ static int launch(const Args& a, int B, cudaStream_t st) {
   attn_kernel<D, BC><<<dim3((a.nq + BR - 1) / BR, a.H, B), NT, smem, st>>>(a);
   return cudaGetLastError();
 }
-// strides in bytes; m: [B, H, nq]
-extern "C" int h3_attn(const void* q, const void* k, const void* v, const float* m, void* o, int64_t head_stride, int64_t row_stride,
+// strides in bytes
+extern "C" int h3_attn(const void* q, const void* k, const void* v, void* o, int64_t head_stride, int64_t row_stride,
                        int64_t o_head_stride, int64_t o_row_stride, int H, int nq, int nk, float scale, int D, int B, int64_t batch_stride, int64_t o_batch_stride, void* stream) {
-  Args a{(const char*)q, (const char*)k, (const char*)v, m, (char*)o, head_stride, row_stride, o_head_stride, o_row_stride, H, nq, nk, scale, batch_stride, o_batch_stride, (int64_t)H * nq};
+  Args a{(const char*)q, (const char*)k, (const char*)v, (char*)o, head_stride, row_stride, o_head_stride, o_row_stride, H, nq, nk, scale, batch_stride, o_batch_stride};
   if (D == 128) return launch<128, 32>(a, B, (cudaStream_t)stream);
   if (D == 64) return launch<64, 64>(a, B, (cudaStream_t)stream);
   return -1;

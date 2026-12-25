@@ -47,11 +47,11 @@ __global__ void swiglu(const float* __restrict__ in, const float* __restrict__ b
   mx = reduce_max(mx, sh); if (threadIdx.x == 0) fmaxa(amax, mx);
 }
 struct Qkv {
-  const float *in, *bias, *qw, *kw, *rope; half *q, *k, *v; float *qn, *kmax, *vmax;
+  const float *in, *bias, *qw, *kw, *rope; half *q, *k, *v; float* vmax;
   int64_t row_len, part, head;     // floats: input row, q->k->v distance, head->head distance
   int S, H, half_rot; float eps;   // S rows per batch
 };
-// qkv FP32 -> q,k (rms norm + partial split-half rope), v : FP16 [B, H, S, D]; per-row |q| and per-head max |k|
+// qkv FP32 -> q,k (rms norm + partial split-half rope), v : FP16 [B, H, S, D]
 template <int D>
 __global__ void qkv_split(Qkv a) {
   __shared__ float sq[2][D], sr[2][D];
@@ -73,12 +73,11 @@ __global__ void qkv_split(Qkv a) {
   float mv = 0;
   if (!w) { const int64_t cv = 2 * a.part + h * a.head + t; float v = row[cv]; if (a.bias) v += a.bias[cv]; a.v[o] = __float2half_rn(v); mv = fabsf(v); }
   __syncthreads();
-  sr[w][t] = x * x; sq[w][t] = mv; __syncthreads();
-  for (int s = D / 2; s > 0; s >>= 1) { if (t < s) { sr[w][t] += sr[w][t + s]; sq[w][t] = fmaxf(sq[w][t], sq[w][t + s]); } __syncthreads(); }
-  if (t == 0) { const float n = sqrtf(sr[w][0]); if (w) fmaxa(a.kmax + bh, n); else { a.qn[bh * S + rr] = n; fmaxa(a.vmax, sq[0][0]); } }
-}
-__global__ void row_offsets(float* m, const float* kmax, int S, int64_t n, float scale, float head) {
-  for (int64_t i = blockIdx.x * (int64_t)NT + threadIdx.x; i < n; i += (int64_t)gridDim.x * NT) m[i] = m[i] * kmax[i / S] * scale - head;
+  if (w) return;
+  sr[0][t] = mv;
+  const int l = threadIdx.x & 31;
+  for (int s = 16; s > 0; s >>= 1) { __syncwarp(); if (l < s) sr[0][t] = fmaxf(sr[0][t], sr[0][t + s]); }
+  if (l == 0) fmaxa(a.vmax, sr[0][t]);
 }
 static Segs mk(int n, const int* end, const int* row) { Segs s; s.n = n; for (int i = 0; i < n; i++) { s.end[i] = end[i]; s.row[i] = row[i]; } return s; }
 extern "C" {
@@ -87,11 +86,11 @@ int h3_norm_mod(const float* x, const float* w, const float* shift, const float*
 int h3_gate(float* x, const float* y, const float* bias, const float* gate, float ys, int N, int C, int ns, const int* end, const int* row, void* st) {
   if (ns > MAXSEG) return -1; gate_add<<<N, NT, 0, (cudaStream_t)st>>>(x, y, bias, gate, ys, N, C, mk(ns, end, row)); return cudaGetLastError(); }
 int h3_swiglu(const float* in, const float* bias, void* out, float* amax, int N, int F, void* st) { swiglu<<<N, NT, 0, (cudaStream_t)st>>>(in, bias, (half*)out, amax, N, F); return cudaGetLastError(); }
-int h3_qkv(const float* in, const float* bias, const float* qw, const float* kw, const float* rope, int half_rot, void* q, void* k, void* v, float* m, float* kmax, float* vmax,
-           int64_t row_len, int64_t part, int64_t head_step, int B, int S, int H, int D, float eps, float scale, float head, void* st) {
-  Qkv a{in, bias, qw, kw, rope, (half*)q, (half*)k, (half*)v, m, kmax, vmax, row_len, part, head_step, S, H, half_rot, eps};
+int h3_qkv(const float* in, const float* bias, const float* qw, const float* kw, const float* rope, int half_rot, void* q, void* k, void* v, float* vmax,
+           int64_t row_len, int64_t part, int64_t head_step, int B, int S, int H, int D, float eps, void* st) {
+  Qkv a{in, bias, qw, kw, rope, (half*)q, (half*)k, (half*)v, vmax, row_len, part, head_step, S, H, half_rot, eps};
   if (D == 128) qkv_split<128><<<dim3(B * S, H), 256, 0, (cudaStream_t)st>>>(a);
   else if (D == 64) qkv_split<64><<<dim3(B * S, H), 128, 0, (cudaStream_t)st>>>(a);
   else return -1;
-  row_offsets<<<1024, NT, 0, (cudaStream_t)st>>>(m, kmax, S, (int64_t)B * S * H, scale, head); return cudaGetLastError(); }
+  return cudaGetLastError(); }
 }

@@ -2,12 +2,14 @@
 
 ComfyUI evicts the (non-dynamic) GGUF UNet to make room for the text encoder, copies 19 GB to system RAM and back for
 every clip. The text encoder and the VAEs use dynamic VRAM: they stream whatever does not fit, so they can work in the
-space that is left. Any other model still evicts the UNet as usual. H3_V100_RESIDENT=0 switches this off.
+space that is left. Any other model still evicts the UNet as usual. H3_V100_RESIDENT=0 or the OFF file switches this off.
 """
 import functools
 import threading
 
 import comfy.model_management as mm
+
+from . import flag
 
 AUX = {"MiniMaxH3TEModel_", "MiniMaxH3VideoVAE", "MiniMaxH3AudioVAE"}
 _state = threading.local()
@@ -26,7 +28,7 @@ def install():
     def load_models_gpu(models, *args, **kwargs):
         models = list(models)
         before = getattr(_state, "aux", False)
-        _state.aux = bool(models) and all(_name(m) in AUX for m in models)
+        _state.aux = bool(models) and flag("H3_V100_RESIDENT") and all(_name(m) in AUX for m in models)
         try:
             return load(models, *args, **kwargs)
         finally:

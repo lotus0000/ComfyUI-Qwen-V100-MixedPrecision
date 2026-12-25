@@ -6,8 +6,10 @@ stream) and the same GGUF weights. Only the implementation changes:
   * attention: a WMMA kernel tuned for head dim 128 and long sequences
   * norm + modulation, q/k norm + RoPE, SwiGLU, gated residual: one pass each
   * AdaLN projections (40 % of the checkpoint) depend only on the timestep: computed once, then reused
-Set H3_V100_FAST=0 to switch everything off, or see FLAGS for the individual parts.
+Off switches: create a file named OFF next to this one (works at once, no restart), or set H3_V100_FAST=0.
+Single parts: H3_V100_FAST_BLOCKS=0, H3_V100_ADALN_CACHE=0, H3_V100_FAST_VAE=0, H3_V100_RESIDENT=0.
 """
+import contextlib
 import ctypes
 import hashlib
 import logging
@@ -20,12 +22,22 @@ import comfy.model_management as mm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FP16_SAFE = 32768.0
-HEADROOM = 10.5           # exp(10.5) = 36316 < 65504: largest attention weight before normalisation
-MAX_BOUND = 21.0          # logit bound above which the row-offset trick loses precision: use SDPA instead
 
 
 def flag(name, default="1"):
+    """True unless switched off by the environment or by the OFF file; checked on every use."""
+    if os.environ.get("H3_V100_FAST", "1") == "0" or os.path.exists(os.path.join(HERE, "OFF")):
+        return False
     return os.environ.get(name, default) != "0"
+
+
+def persistent():
+    """Allocations that outlive a block must stay out of ComfyUI's per-block allocation graph."""
+    try:
+        from comfy.model_prefetch import pause_malloc_graph
+        return pause_malloc_graph()
+    except ImportError:
+        return contextlib.nullcontext()
 
 
 _lib = None
@@ -36,12 +48,12 @@ def lib():
     if _lib is None:
         L = ctypes.CDLL(os.path.join(HERE, "libh3v100.so"))
         P, I, F, Q = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_int64
-        L.h3_attn.argtypes = [P, P, P, P, P, Q, Q, Q, Q, I, I, I, F, I, I, Q, Q, P]
+        L.h3_attn.argtypes = [P, P, P, P, Q, Q, Q, Q, I, I, I, F, I, I, Q, Q, P]
         L.h3_dq4k.argtypes = [P, P, P, F, Q, I, P]
         L.h3_norm_mod.argtypes = [P, P, P, P, P, P, I, I, F, I, P, P, P]
         L.h3_gate.argtypes = [P, P, P, P, F, I, I, I, P, P, P]
         L.h3_swiglu.argtypes = [P, P, P, P, I, I, P]
-        L.h3_qkv.argtypes = [P, P, P, P, P, I, P, P, P, P, P, P, Q, Q, Q, I, I, I, I, F, F, F, P]
+        L.h3_qkv.argtypes = [P, P, P, P, P, I, P, P, P, P, Q, Q, Q, I, I, I, I, F, P]
         _lib = L
     return _lib
 
@@ -55,7 +67,7 @@ def available():
         lib()
         return True
     except OSError as e:
-        logging.warning("[H3-V100] fast kernels not built (%s); using the PyTorch path. Run h3fast/build.sh", e)
+        logging.warning("[H3-V100] fast kernels not built (%s); using the PyTorch path. Run h3_v100/build.sh", e)
         return False
 
 
@@ -128,7 +140,8 @@ class Weights:
             hit = self.lora.get(id(layer))
             if hit is None or hit[0] != sig:
                 f = _lora_factors(patches)
-                hit = (sig, patches, None if f is None else _pack_lora(f, device))
+                with persistent():
+                    hit = (sig, patches, None if f is None else _pack_lora(f, device))
                 self.lora[id(layer)] = hit
             packed = hit[2]
             if packed is None:
@@ -140,6 +153,14 @@ class Weights:
             delta, ds = torch.mm(packed[0], packed[1], out_dtype=torch.float32), packed[2]
         _ok(lib().h3_dq4k(_p(raw), _p(out), None if delta is None else _p(delta), ds, out.numel() // 256, 0, _stream(out)), "dequant")
         return out
+
+
+def _mm(x, w):
+    """x @ w.T with FP16 inputs and FP32 accumulation. cuBLAS is fastest in slices of about 7k output columns."""
+    y = torch.empty((x.shape[0], w.shape[0]), dtype=torch.float32, device=x.device)
+    for a in range(0, w.shape[0], 7168):
+        torch.mm(x, w[a:a + 7168].t(), out_dtype=torch.float32, out=y[:, a:a + 7168])
+    return y
 
 
 # ---------------------------------------------------------------- block
@@ -177,23 +198,17 @@ def attention(qkv, rope, qw, kw, heads, eps, stats=None):
     dev = qkv.device
     buf = torch.empty((3, heads, n, d), dtype=torch.float16, device=dev)
     q, k, v = buf.unbind(0)
-    m = torch.empty((heads, n), device=dev)
-    kmax = torch.zeros(heads + 1, device=dev)
+    vmax = torch.zeros(1, device=dev)
     _ok(lib().h3_qkv(_p(qkv), None, _p(qw), _p(kw), None if rope is None else _p(rope), 0 if rope is None else rope.shape[-3],
-                     _p(q), _p(k), _p(v), _p(m), _p(kmax), _p(kmax) + 4 * heads,
-                     3 * heads * d, heads * d, d, 1, n, heads, d, eps, d ** -0.5, HEADROOM, _stream(qkv)), "qkv")
-    vmax, bound = torch.stack((kmax[heads], m.amax() + HEADROOM)).tolist()
-    vs = 1.0
+                     _p(q), _p(k), _p(v), _p(vmax), 3 * heads * d, heads * d, d, 1, n, heads, d, eps, _stream(qkv)), "qkv")
+    vmax, vs = float(vmax), 1.0
     if vmax > FP16_SAFE:
         vs = vmax / FP16_SAFE
         v = (qkv[:, 2 * heads * d:] / vs).half().view(n, heads, d).transpose(0, 1).contiguous()
     if stats is not None:
-        stats.append((bound, vmax))
-    if not bound <= MAX_BOUND:
-        o = torch.nn.functional.scaled_dot_product_attention(q[None], k[None], v[None])[0].transpose(0, 1).reshape(n, heads * d)
-        return o, vs
+        stats.append((vmax,))
     o = torch.empty((n, heads * d), dtype=torch.float16, device=dev)
-    _ok(lib().h3_attn(_p(q), _p(k), _p(v), _p(m), _p(o), n * d * 2, d * 2, d * 2, heads * d * 2, heads, n, n, d ** -0.5, d, 1, 0, 0, _stream(qkv)), "attention")
+    _ok(lib().h3_attn(_p(q), _p(k), _p(v), _p(o), n * d * 2, d * 2, d * 2, heads * d * 2, heads, n, n, d ** -0.5, d, 1, 0, 0, _stream(qkv)), "attention")
     return o, vs
 
 
@@ -208,7 +223,7 @@ def make_block_forward(block, weights, original):
         return mm.cast_to(p, dtype=torch.float32, device=x.device)
 
     def forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention_override=None, **kw):
-        if (attention_override is not None or kw.get("attention") is not None or x.dtype != torch.float32 or not x.is_contiguous()
+        if (not flag("H3_V100_FAST_BLOCKS") or attention_override is not None or kw.get("attention") is not None or x.dtype != torch.float32 or not x.is_contiguous()
                 or len(mod_segments) > 64 or any(torch.is_tensor(r) for _, _, r in mod_segments)):
             if attention_override is not None:
                 kw["attention"] = attention_override
@@ -222,14 +237,14 @@ def make_block_forward(block, weights, original):
         s = 1.0
         if not float(amax) <= FP16_SAFE:
             h, s = _rescale(_mod_fp32(x, self.norm1, shift_a, scale_a, mod_segments))
-        y = torch.mm(h, w.t(), out_dtype=torch.float32)
+        y = _mm(h, w)
         del w, h
         if s != 1.0:
             y.mul_(s)
         o, vs = attention(y, rope_freqs, cast(attn.q_norm.weight, x), cast(attn.k_norm.weight, x), attn.heads, attn.q_norm.eps, stats)
         del y
         w = weights.get(attn.out_proj, dev)
-        y = torch.mm(o, w.t(), out_dtype=torch.float32)
+        y = _mm(o, w)
         del w, o
         _gate(x, y, gate_a, vs, segs)
         del y
@@ -239,7 +254,7 @@ def make_block_forward(block, weights, original):
         s = 1.0
         if not float(amax) <= FP16_SAFE:
             h, s = _rescale(_mod_fp32(x, self.norm2, shift_m, scale_m, mod_segments))
-        y = torch.mm(h, w.t(), out_dtype=torch.float32)
+        y = _mm(h, w)
         del w, h
         if s != 1.0:
             y.mul_(s)
@@ -253,7 +268,7 @@ def make_block_forward(block, weights, original):
             h, s = _rescale(torch.nn.functional.silu(g).mul_(u))
         del y
         w = weights.get(mlp.fc2, dev)
-        y = torch.mm(h, w.t(), out_dtype=torch.float32)
+        y = _mm(h, w)
         del w, h
         _gate(x, y, gate_m, s, segs)
         return x
@@ -350,7 +365,10 @@ class CachedAdaln(torch.nn.Module):
     def forward(self, t_emb):
         sig = AdalnStore.sig(t_emb)
         v = self.gpu.get(sig)
-        if v is None:
+        return v if v is not None else self._fill(sig, t_emb)
+
+    def _fill(self, sig, t_emb):
+        with persistent():
             o = self._o[0]
             if self.ident is None:
                 self.ident = _weight_ident(o.linear) + _patch_ident(self.patches)
@@ -369,7 +387,7 @@ class CachedAdaln(torch.nn.Module):
 def patch(patched, dm, prefix="diffusion_model."):
     """Install the fast path on a cloned ModelPatcher. Returns a description for the log."""
     weights = Weights()
-    done = []
+    done, adaln = [], []
     if flag("H3_V100_FAST_BLOCKS"):
         for i, block in enumerate(dm.blocks):
             patched.add_object_patch(f"{prefix}blocks.{i}.forward", make_block_forward(block, weights, types.MethodType(type(block).forward, block)))
@@ -378,17 +396,26 @@ def patch(patched, dm, prefix="diffusion_model."):
         saved = 0
         for i, block in enumerate(dm.blocks):
             o = block.adaln_proj
-            if isinstance(o, CachedAdaln):
+            key = f"{prefix}blocks.{i}.adaln_proj.linear."
+            if key + "bias" in patched.patches:
+                continue
+            if isinstance(o, CachedAdaln):      # another clone is loaded right now
                 o = o._o[0]
-            key = f"{prefix}blocks.{i}.adaln_proj.linear.weight"
+            else:
+                saved += mm.module_size(o)
+            key += "weight"
             p = patched.patches.pop(key, [])
-            patched.patches.pop(f"{prefix}blocks.{i}.adaln_proj.linear.bias", None)
-            patched.add_object_patch(f"{prefix}blocks.{i}.adaln_proj", CachedAdaln(o, p, key))
-            saved += mm.module_size(o)
+            adaln.append(CachedAdaln(o, p, key))
+            patched.add_object_patch(f"{prefix}blocks.{i}.adaln_proj", adaln[-1])
         patched.size = max(1, mm.module_size(patched.model) - saved)
         done.append(f"AdaLN cache ({saved / 2**30:.1f} GB kept out of VRAM)")
     import comfy.patcher_extension as pe
-    patched.add_callback(pe.CallbacksMP.ON_DETACH, lambda *a, **k: weights.clear())
+
+    def release(*args, **kwargs):
+        weights.clear()
+        for m in adaln:
+            m.gpu.clear()
+    patched.add_callback(pe.CallbacksMP.ON_DETACH, release)
 
     def wrapper(executor, *a, **k):
         out = executor(*a, **k)
