@@ -24,7 +24,7 @@
     "Node name for S&R": "MarkdownNote"
    },
    "widgets_values": [
-    "# MiniMax-H3 image to video on a Tesla V100\n\nOne picture and one prompt make a 5 second clip with sound. **MiniMax-H3 V100 Speed-up** sits between the last LoRA loader and the sampler. Switch `enabled` off to compare.\n\n## Custom nodes\n- [ComfyUI-Qwen-V100-MixedPrecision](https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision) (the speed-up)\n- [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) (loads the .gguf model)\n\n## Model files\n| Folder in `ComfyUI/models` | File | Size |\n|---|---|---|\n| `unet` | [minimax_h3_fl2va_pruned-Q4_K.gguf](https://huggingface.co/unsloth/MiniMax-H3-GGUF/resolve/main/minimax_h3_fl2va_pruned-Q4_K.gguf) | 11.4 GB |\n| `loras` | [minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors) | 2.0 GB |\n| `text_encoders` | [qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors) | 15.7 GB |\n| `vae` | [minimax_h3_video_vae_fp16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors) | 5.2 GB |\n| `vae` | [minimax_h3_audio_vae_fp32.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors) | 0.6 GB |\n\n## How to use it\n1. Put the files in the folders above and restart ComfyUI.\n2. Choose your picture in **Start picture** and describe the movement and the sound in **Prompt**.\n3. Run. The first run after a start also reads the models from disk.\n\n- **Length:** 124 frames are about 5 seconds at 24 frames per second. The model takes 17 x n + 5 frames.\n- **Size:** 0.5 megapixels give 960 x 544 for a 16:9 picture. The width and height follow your picture.\n- **More LoRAs:** put them between the turbo LoRA and the speed-up node.\n"
+    "# MiniMax-H3 image to video on a Tesla V100\n\nOne picture and one prompt make a 5 second clip with sound. **MiniMax-H3 V100 Speed-up** sits between the last LoRA loader and the sampler. Switch `enabled` off to compare.\n\n## Custom nodes\n- [ComfyUI-Qwen-V100-MixedPrecision](https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision) (the speed-up)\n- [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) (loads the .gguf model)\n\n## Model files\n| Folder in `ComfyUI/models` | File | Size |\n|---|---|---|\n| `unet` | [MiniMax-H3-FL2VA-Pruned-Q4_K_M.gguf](https://huggingface.co/Abiray/MiniMax-H3-Pruned-GGUF/resolve/main/MiniMax-H3-FL2VA-Pruned-Q4_K_M.gguf) | 11.6 GB |\n| `loras` | [minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors) | 2.0 GB |\n| `text_encoders` | [qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors) | 15.7 GB |\n| `vae` | [minimax_h3_video_vae_fp16.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors) | 5.2 GB |\n| `vae` | [minimax_h3_audio_vae_fp32.safetensors](https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors) | 0.6 GB |\n\n## How to use it\n1. Put the files in the folders above and restart ComfyUI.\n2. Choose your picture in **Start picture** (or take `example_workflows/minimax_h3_image_to_video.jpg` from the first repository) and describe the movement and the sound in **Prompt**.\n3. Run. The first run after a start also reads the models from disk.\n\n- **Length:** 124 frames are about 5 seconds at 24 frames per second. The model takes 17 x n + 5 frames.\n- **Size:** 0.5 megapixels give 960 x 544 for a 16:9 picture. The width and height follow your picture.\n- **More LoRAs:** put them between the turbo LoRA and the speed-up node.\n"
    ],
    "title": "Read me",
    "color": "#432",
@@ -58,14 +58,14 @@
     "Node name for S&R": "UnetLoaderGGUF",
     "models": [
      {
-      "name": "minimax_h3_fl2va_pruned-Q4_K.gguf",
-      "url": "https://huggingface.co/unsloth/MiniMax-H3-GGUF/resolve/main/minimax_h3_fl2va_pruned-Q4_K.gguf",
+      "name": "MiniMax-H3-FL2VA-Pruned-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Abiray/MiniMax-H3-Pruned-GGUF/resolve/main/MiniMax-H3-FL2VA-Pruned-Q4_K_M.gguf",
       "directory": "unet"
      }
     ]
    },
    "widgets_values": [
-    "minimax_h3_fl2va_pruned-Q4_K.gguf"
+    "MiniMax-H3-FL2VA-Pruned-Q4_K_M.gguf"
    ],
    "title": "Video model (GGUF)"
   },
