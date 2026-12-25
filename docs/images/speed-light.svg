@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 284" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="379" viewBox="0 0 360 284" role="img" aria-labelledby="title desc">
   <title id="title">Tesla V100 speed-up: before and after</title>
-  <desc id="desc">Qwen Image 2.1 edit 43.51 s to 23.53 s, 1.85× faster. MiniMax-H3 5 s clip 197.3 s to 125.5 s, 1.57× faster. Qwen Rapid 92.1 s to 64.7 s, 1.42× faster</desc>
+  <desc id="desc">Qwen Image 2.1 edit 43.51 s to 23.53 s, 1.85× faster. MiniMax-H3 5 s clip 197.3 s to 125.5 s, 1.57× faster. Qwen Rapid 92.1 s to 64.7 s, 1.42× faster.</desc>
   <style>
     .bg { fill: #ffffff; }
     .ink { fill: #1f2328; }
@@ -11,13 +11,6 @@
     .name { font: 600 15px ui-sans-serif, system-ui, sans-serif; }
     .word { font: 13px ui-sans-serif, system-ui, sans-serif; }
     .time { font: 14px ui-sans-serif, system-ui, sans-serif; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; }
-      .ink { fill: #e6edf3; }
-      .muted { fill: #8b949e; }
-      .after { fill: #3fb950; }
-      .factor { fill: #3fb950; }
-    }
   </style>
   <rect class="bg" width="360" height="284"/>
   <text class="ink name" x="12" y="28">Qwen Image 2.1 edit</text>

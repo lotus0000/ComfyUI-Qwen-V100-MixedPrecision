@@ -1,27 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 284" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="379" viewBox="0 0 360 284" role="img" aria-labelledby="title desc">
   <title id="title">Tesla V100 加速前后耗时</title>
-  <desc id="desc">Qwen Image 2.1 编辑 43.51 秒 to 23.53 秒, 1.85× faster. MiniMax-H3 5 秒视频 197.3 秒 to 125.5 秒, 1.57× faster. Qwen Rapid 92.1 秒 to 64.7 秒, 1.42× faster</desc>
+  <desc id="desc">Qwen Image 2.1 编辑从 43.51 秒降至 23.53 秒，提速 1.85×。MiniMax-H3 5 秒视频从 197.3 秒降至 125.5 秒，提速 1.57×。Qwen Rapid从 92.1 秒降至 64.7 秒，提速 1.42×。</desc>
   <style>
-    .bg { fill: #ffffff; }
-    .ink { fill: #1f2328; }
-    .muted { fill: #656d76; }
+    .bg { fill: #0d1117; }
+    .ink { fill: #e6edf3; }
+    .muted { fill: #8b949e; }
     .before { fill: #8b949e; }
-    .after { fill: #1a7f37; }
-    .factor { fill: #1a7f37; font: 700 18px ui-sans-serif, system-ui, sans-serif; }
+    .after { fill: #3fb950; }
+    .factor { fill: #3fb950; font: 700 18px ui-sans-serif, system-ui, sans-serif; }
     .name { font: 600 15px ui-sans-serif, system-ui, sans-serif; }
     .word { font: 13px ui-sans-serif, system-ui, sans-serif; }
     .time { font: 14px ui-sans-serif, system-ui, sans-serif; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #0d1117; }
-      .ink { fill: #e6edf3; }
-      .muted { fill: #8b949e; }
-      .after { fill: #3fb950; }
-      .factor { fill: #3fb950; }
-    }
   </style>
   <rect class="bg" width="360" height="284"/>
   <text class="ink name" x="12" y="28">Qwen Image 2.1 编辑</text>
-  <text class="factor" x="348" y="30" text-anchor="end">1.85× faster</text>
+  <text class="factor" x="348" y="30" text-anchor="end">提速 1.85×</text>
   <text class="muted word" x="12" y="54">加速前</text>
   <rect class="before" x="62" y="42" width="210.00" height="16" rx="2"/>
   <text class="ink time" x="278.00" y="54">43.51 秒</text>
@@ -29,7 +22,7 @@
   <rect class="after" x="62" y="66" width="113.57" height="16" rx="2"/>
   <text class="ink time" x="181.57" y="78">23.53 秒</text>
   <text class="ink name" x="12" y="120">MiniMax-H3 5 秒视频</text>
-  <text class="factor" x="348" y="122" text-anchor="end">1.57× faster</text>
+  <text class="factor" x="348" y="122" text-anchor="end">提速 1.57×</text>
   <text class="muted word" x="12" y="146">加速前</text>
   <rect class="before" x="62" y="134" width="210.00" height="16" rx="2"/>
   <text class="ink time" x="278.00" y="146">197.3 秒</text>
@@ -37,7 +30,7 @@
   <rect class="after" x="62" y="158" width="133.58" height="16" rx="2"/>
   <text class="ink time" x="201.58" y="170">125.5 秒</text>
   <text class="ink name" x="12" y="212">Qwen Rapid</text>
-  <text class="factor" x="348" y="214" text-anchor="end">1.42× faster</text>
+  <text class="factor" x="348" y="214" text-anchor="end">提速 1.42×</text>
   <text class="muted word" x="12" y="238">加速前</text>
   <rect class="before" x="62" y="226" width="210.00" height="16" rx="2"/>
   <text class="ink time" x="278.00" y="238">92.1 秒</text>
