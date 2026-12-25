@@ -112,6 +112,56 @@ Do **not** also add a separate `ModelComputeDtype fp16` node. This node sets the
 
 ---
 
+## MiniMax-H3 fast path (`h3_v100/`)
+
+CUDA kernels and caching for MiniMax-H3 image-to-video with the Q4_K GGUF UNet on a V100 32GB. Same model, LoRAs, steps, sampler and resolution; only the implementation changes. 5-second 960x544 clip (124 frames, 4 steps, turbo LoRA + 2 LoRAs):
+
+| | ComfyUI 0.38 + FP16/FP32 patch | with `h3_v100` |
+| --- | ---: | ---: |
+| One sampling step | `36.7 s` | `22.0 s` |
+| Single clip, server warm | `197.3 s` | `125.5 s` |
+| Batch of 3 clips | `582.7 s` | `381.7 s` |
+
+What it does:
+
+- **Attention:** a Tensor Core (WMMA) kernel for `sm_70`: `58 TF` against `32 TF` for PyTorch SDPA at 19k tokens.
+- **Weights:** Q4_K is dequantized and the LoRA delta added in FP32, then rounded to FP16 once. ComfyUI-GGUF works in FP16 and rounds after every LoRA.
+- **AdaLN projections** (40 % of the checkpoint) depend only on the timestep, so their output is computed once and cached: 6.8 GB less VRAM.
+- **Norm + modulation, q/k norm + RoPE, SwiGLU, gated residual:** one pass each. The residual stream stays in FP32.
+- **Residency:** the UNet stays in VRAM while its own text encoder and VAEs load.
+
+Accuracy against a full FP32 render of the same seeds (three clips):
+
+| Clip | PSNR before | PSNR with `h3_v100` | SSIM before | SSIM with `h3_v100` |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | `17.3 dB` | `30.8 dB` | `0.483` | `0.944` |
+| 2 | `24.1 dB` | `32.3 dB` | `0.787` | `0.961` |
+| 3 | `26.0 dB` | `31.8 dB` | `0.847` | `0.938` |
+
+The same seed therefore gives a slightly different clip than before, closer to what the FP32 model would draw.
+
+Build and use (needs `nvcc` from CUDA 11 or 12; CUDA 13 dropped `sm_70`):
+
+```bash
+sh h3_v100/build.sh
+```
+
+```python
+from . import h3_v100
+from .h3_v100 import residency, vae
+if h3_v100.available():
+    residency.install()          # once, at import
+    vae.install()
+# in a MODEL -> MODEL node, on a cloned ModelPatcher whose H3 blocks run with an FP32 residual stream:
+h3_v100.patch(patched, patched.model.diffusion_model)
+```
+
+It is a library for a mixed-precision H3 node, not a node of its own. Without the built library, or on another GPU, `available()` returns `False` and nothing changes.
+
+Switch it off: `touch h3_v100/OFF` (next clip, no restart) or start ComfyUI with `H3_V100_FAST=0`. Single parts: `H3_V100_FAST_BLOCKS=0`, `H3_V100_ADALN_CACHE=0`, `H3_V100_FAST_VAE=0`, `H3_V100_RESIDENT=0`.
+
+---
+
 ## Disable or uninstall
 
 - Disable without changing the workflow: set `enabled=false` on `QwenV100MixedPrecision` / `QwenImage21TeaCache`, or `skip_negative=false` on `TextEncodeQwenImage21Fast`.
