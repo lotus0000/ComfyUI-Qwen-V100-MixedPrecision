@@ -22,7 +22,7 @@ import torch
 import comfy.model_management as mm
 import comfy.ops
 
-from . import kernels
+from . import kernels, mixed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FP16_SAFE = 32768.0
@@ -252,15 +252,26 @@ def _gate(x, y, gate, ys, segs, bias=None):
     _ok(lib().h3_gate(_p(x), _p(y), None if bias is None else _p(bias), _p(gate), ys, x.shape[0], x.shape[1], segs, _stream(x)), "gate")
 
 
+# Set by nodes that need their own attention function; the block then runs on the PyTorch path.
+OTHERS_ATTENTION = ("optimized_attention_override", "torus")
+
+
 def make_block_forward(block, weights, original):
     attn, mlp = block.attn, block.mlp
+    own = (mixed.attention_forward, mixed.mlp_forward)
+
+    def replaced(module):
+        """Did a node after this one patch the module's forward?"""
+        f = module.__dict__.get("forward")
+        return f is not None and getattr(f, "__func__", None) not in own
 
     def cast(p, x):
         return mm.cast_to(p, dtype=torch.float32, device=x.device)
 
     def forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention_override=None, **kw):
         if (not flag("H3_V100_FAST_BLOCKS") or attention_override is not None or kw.get("attention") is not None or x.dtype != torch.float32 or not x.is_contiguous()
-                or not usable(x) or len(mod_segments) > kernels.MAXSEG or any(torch.is_tensor(r) for _, _, r in mod_segments)):
+                or not usable(x) or len(mod_segments) > kernels.MAXSEG or any(torch.is_tensor(r) for _, _, r in mod_segments)
+                or any(k in transformer_options for k in OTHERS_ATTENTION) or replaced(attn) or replaced(mlp)):
             if attention_override is not None:
                 kw["attention"] = attention_override
             return original(x, t_emb, mod_segments, rope_freqs, transformer_options=transformer_options, **kw)
