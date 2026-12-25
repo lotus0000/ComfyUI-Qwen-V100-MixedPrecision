@@ -1,0 +1,30 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  cpu:
+    name: ${{ matrix.os }}, ComfyUI ${{ matrix.comfyui }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        comfyui: [v0.38.0, v0.50.0]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: comfyanonymous/ComfyUI
+          ref: ${{ matrix.comfyui }}
+      - uses: actions/checkout@v4
+        with:
+          path: custom_nodes/ComfyUI-Qwen-V100-MixedPrecision
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest custom_nodes/ComfyUI-Qwen-V100-MixedPrecision/tests -q
