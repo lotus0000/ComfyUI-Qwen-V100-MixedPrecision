@@ -6,7 +6,7 @@ from pathlib import Path
 # name_en, name_zh, before_s, after_s, before_en, after_en, before_zh, after_zh
 CASES = [
     ("Qwen Image 2.1 edit", "Qwen Image 2.1 编辑", 43.51, 23.53, "43.51 s", "23.53 s", "43.51 秒", "23.53 秒"),
-    ("MiniMax-H3 5 s clip", "MiniMax-H3 5 秒视频", 197.3, 125.5, "197.3 s", "125.5 s", "197.3 秒", "125.5 秒"),
+    ("MiniMax-H3 5 s clip", "MiniMax-H3 5 秒视频", 590.0, 127.3, "590 s", "127 s", "590 秒", "127 秒"),
     ("Qwen Rapid", "Qwen Rapid", 92.1, 64.7, "92.1 s", "64.7 s", "92.1 秒", "64.7 秒"),
 ]
 

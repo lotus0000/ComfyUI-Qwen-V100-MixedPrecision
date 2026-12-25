@@ -10,7 +10,6 @@ The pack is built for NVIDIA Volta `sm_70`. None of the nodes modify ComfyUI cor
 2. **`Text Encode Qwen Image 2.1 (Fast V100)` (`TextEncodeQwenImage21Fast`)** — Drop-in replacement for `TextEncodeQwenImage21` that skips the redundant second 16.7 GB `Qwen3VL-8B` vision+text pass on `negative_prompt` when `cfg=1.0` (**`-3.13s` per prompt, 100% bit-exact `INF` PSNR**).
 3. **`Qwen Image 2.1 TeaCache (V100)` (`QwenImage21TeaCache`)** — V100-calibrated Timestep Embedding Aware Cache that preserves ComfyUI's `QwenImage21Cache` prefix K/V cache and avoids PCIe Dynamic VRAM paging on skipped middle steps (**cutting 25-step Qwen Image 2.1 edit latency from `43.51s` to `23.53s` (`1.85x`) at `42.69 dB` PSNR, or `20.78s` (`2.09x`) in Fast mode**).
 4. **`MiniMax-H3 V100 Speed-up` (`MiniMaxH3V100`)** — MODEL in, MODEL out, with an `enabled` switch. Place it between the last LoRA loader and the sampler. No build step.
-<!-- H3: confirm the node's inputs if they differ from MODEL / enabled -->
 
 ## Why the Qwen Image 2.1 nodes help on a 32GB V100
 
@@ -90,20 +89,27 @@ On Qwen Image 2.1 the compute dtype stays FP32 so the residual and modulation ar
 
 ## MiniMax-H3 fast path (`h3_v100/`)
 
-CUDA kernels and caching for MiniMax-H3 image-to-video with the Q4_K GGUF UNet on a V100 32GB. Same model, LoRAs, steps, sampler and resolution; only the implementation changes.
+CUDA kernels and caching for MiniMax-H3 image-to-video with a Q4_K GGUF UNet on a V100 32GB. Same model, LoRAs, steps, sampler and resolution; only the implementation changes. Numbers: [benchmarks.md](benchmarks.md).
 
 What it does:
 
 - **Attention:** a Tensor Core (WMMA) kernel for `sm_70`: `58 TF` against `32 TF` for PyTorch SDPA at 19k tokens.
 - **Weights:** Q4_K is dequantized and the LoRA delta added in FP32, then rounded to FP16 once. ComfyUI-GGUF works in FP16 and rounds after every LoRA.
-- **AdaLN projections** (40 % of the checkpoint) depend only on the timestep, so their output is computed once and cached: 6.8 GB less VRAM.
+- **AdaLN projections** (40 % of the checkpoint) depend only on the timestep, so with an unpruned GGUF file their output is computed once and cached: 6.8 GB less VRAM. Pruned files hold small tables instead and do not need this.
 - **Norm + modulation, q/k norm + RoPE, SwiGLU, gated residual:** one pass each. The residual stream stays in FP32.
-- **Residency:** the UNet stays in VRAM while its own text encoder and VAEs load, and a changed LoRA set is exchanged in place instead of reloading the whole UNet.
+- **Feed-forward, q, k and v** are computed in slices of at most 8192 tokens. The result is the same bit for bit, with a lower memory peak.
+- **Residency:** while a workflow with the node runs, the UNet stays in VRAM beside its own text encoder and VAEs if there is room for both. If not, it is moved out as usual. Also, a changed LoRA set is exchanged in place instead of reloading the whole UNet.
 
 The user-facing node is `MiniMaxH3V100` ("MiniMax-H3 V100 Speed-up"): MODEL in, MODEL out, `enabled` switch, placed between the last LoRA loader and the sampler, no build step.
-<!-- H3: node wiring details if they differ -->
 
-On first use on an `sm_70` GPU, `h3_v100` compiles `h3_v100/kernels.cu` automatically with NVRTC (bundled in PyTorch's CUDA 11/12 wheels; CUDA 13 dropped `sm_70`) and caches the binary in `h3_v100/cache/`. No manual build step or `nvcc` is needed. If NVRTC is unavailable on a V100, `MiniMaxH3V100` falls back to the slower PyTorch FP16/FP32 path (`h3_v100/mixed.py`). On non-`sm_70` GPUs, non-H3 models, or when `enabled=false`, the node leaves the model unchanged and logs the reason once.
+```text
+Unet Loader (GGUF) → LoRA loaders → MiniMax-H3 V100 Speed-up → BasicGuider   → SamplerCustomAdvanced
+                                                             ↘ BasicScheduler ↗
+```
+
+Which files are fast: Q4_K (`Q4_K_M`) GGUF files, pruned or not. Other GGUF types and safetensors files take a slower PyTorch path; its speed has not been measured. Some GGUF files made for other programs carry no architecture entry, and ComfyUI-GGUF cannot load them, with or without this node. The MiniMax-H3 image model is not supported and is returned unchanged, and so is a model whose blocks another node has already changed.
+
+On first use on an `sm_70` GPU, `h3_v100` compiles `h3_v100/kernels.cu` automatically with NVRTC (bundled in PyTorch's CUDA 11/12 wheels; CUDA 13 dropped `sm_70`) and caches the binary in `h3_v100/cache/` (or in the folder named by `H3_V100_CACHE`). Compiling takes about 2 seconds, once. No manual build step or `nvcc` is needed. If NVRTC is unavailable on a V100, `MiniMaxH3V100` falls back to the slower PyTorch FP16/FP32 path (`h3_v100/mixed.py`). On non-`sm_70` GPUs, on Windows, with non-H3 models, or when `enabled=false`, the node leaves the model unchanged and logs the reason once.
 
 Switch the fast kernels off with `touch h3_v100/OFF` (next clip, no restart) or start ComfyUI with `H3_V100_FAST=0`. Single parts: `H3_V100_FAST_BLOCKS=0`, `H3_V100_ADALN_CACHE=0`, `H3_V100_FAST_VAE=0`, `H3_V100_RESIDENT=0`. With the kernels off, the node still uses the slower PyTorch path. The `MiniMaxH3V100` node also has `enabled`.
 
@@ -121,7 +127,3 @@ This pack is GPL-3.0, the same licence as ComfyUI. The nodes import ComfyUI.
 
 - Disable without changing the workflow: set `enabled=false` on `QwenV100MixedPrecision` / `QwenImage21TeaCache` / `MiniMaxH3V100`, or `skip_negative=false` on `TextEncodeQwenImage21Fast`.
 - Uninstall completely: remove this repository from `custom_nodes` and restart ComfyUI.
-
-## Search terms that used to sit in a keyword list
-
-NVIDIA Tesla V100, V100 32GB, Volta, sm_70, CUDA compute capability 7.0, ComfyUI V100, Qwen Image V100, Qwen Image 2.1 V100, QwenImage21 TeaCache, TextEncodeQwenImage21Fast, Qwen Rapid V100, Qwen Image ComfyUI, mixed precision, FP16 Tensor Core, FP32, PyTorch, generative AI, MiniMax-H3, image to video.

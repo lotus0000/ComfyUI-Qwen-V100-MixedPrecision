@@ -13,13 +13,14 @@
 | 任务 | 加速前 | 加速后 | 画质 |
 | --- | ---: | ---: | --- |
 | Qwen Image 2.1 图像编辑 | 43.51 秒 | 23.53 秒 | 肉眼几乎看不出差别（PSNR 42.7 dB）。 |
-| MiniMax-H3 5 秒视频 | 197.3 秒 | 125.5 秒 | 比之前更接近 FP32 全精度。相同 seed 下画面可能略有不同。 |
+| MiniMax-H3 5 秒视频 | 590 秒 | 127 秒 | 与 FP32 全精度的接近程度不输原版 ComfyUI（PSNR 38.2 dB，原版 36.9 dB），但不是逐位相同。 |
 | Qwen Rapid | 92.1 秒 | 64.7 秒 | 画面正常，没有 NaN 或黑图。 |
 
-加速前分别是：Qwen Image 2.1 编辑用 FP16，MiniMax-H3 用 ComfyUI 0.38 加 FP16/FP32 补丁，Qwen Rapid 用 FP32。完整表格见 [docs/benchmarks.md](docs/benchmarks.md)。
+加速前分别是：Qwen Image 2.1 编辑用 FP16，MiniMax-H3 用原版 ComfyUI 0.38.0（在这张卡上默认按 FP32 计算），Qwen Rapid 用 FP32。完整表格见 [docs/benchmarks.md](docs/benchmarks.md)。
 
-<!-- H3: 若节点最终数字不是 197.3 秒 → 125.5 秒，改这一行和柱状图 -->
-<!-- H3: 图片 docs/images/h3* -->
+同一段 MiniMax-H3 视频，相同 seed，左边不用节点，右边使用节点（[带声音的 MP4](docs/images/h3_comparison.mp4)）：
+
+![红色蒸汽火车：左边不用节点 590 秒，右边使用节点 127 秒](docs/images/h3_comparison.webp)
 
 ## 安装
 
@@ -32,7 +33,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 ```
 
-无需额外安装 Python 依赖。
+本节点包无需额外安装 Python 依赖，也不需要编译器。使用 GGUF 格式的 MiniMax-H3 时，还要安装 [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) 及其 `requirements.txt`。
 
 ## 用法
 
@@ -44,9 +45,9 @@ git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 
 ### MiniMax-H3 图生视频
 
-加载模型 → 可选 LoRA → **MiniMax-H3 V100 Speed-up** → KSampler
+Unet Loader (GGUF) → 可选 LoRA → **MiniMax-H3 V100 Speed-up** → `BasicGuider` 和 `BasicScheduler` → `SamplerCustomAdvanced`
 
-输入 MODEL，输出 MODEL。保持 `enabled` 打开。不用手动编译。
+节点接在最后一个 LoRA 之后。输入 MODEL，输出 MODEL。保持 `enabled` 打开。第一次生成时会自动编译 CUDA 内核，约 2 秒，只需一次。请使用 Q4_K_M 的 GGUF 文件，上面的数据就是用它测的。
 
 ### Qwen Rapid / Qwen Image
 
@@ -54,9 +55,9 @@ git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 
 不要再接一个设成 `fp16` 的 `ModelComputeDtype`。
 
-<!-- H3: 等 example_workflows/ 合并后再取消注释
-示例工作流可在 ComfyUI 的工作流模板中找到：`example_workflows/qwen_image_21_edit.json` 和 `example_workflows/minimax_h3_image_to_video.json`。
--->
+### 示例工作流
+
+在 ComfyUI 里打开 Templates（模板）→ ComfyUI-Qwen-V100-MixedPrecision。文件是 `example_workflows/minimax_h3_image_to_video.json` 和 `example_workflows/qwen_image_21_edit.json`，里面的说明写有模型下载链接。
 
 ## 会改动 ComfyUI 吗？
 
@@ -64,7 +65,7 @@ git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 
 ## 环境和限制
 
-仅在 Linux 的 Tesla V100 32GB 上测过（MiniMax-H3 数据来自 ComfyUI 0.38）。未测：16GB 显卡、Titan V、Windows。Qwen Image 2.1 需要 ComfyUI 0.37.0 及以上。CUDA 13 已不再支持 `sm_70`。
+仅在 Linux 的一张 Tesla V100-PCIE-32GB 上测过。MiniMax-H3 节点在 ComfyUI 0.38.0 和 0.50.0、CUDA 12.6 版 PyTorch（cu126）上测过。未测：16GB 显卡、SXM2 显卡、Titan V、Windows。在 Windows 上，MiniMax-H3 节点会原样输出模型。Qwen Image 2.1 需要 ComfyUI 0.37.0 及以上。CUDA 13 已不再支持 `sm_70`。
 
 完整测试数据和条件见 [docs/benchmarks.md](docs/benchmarks.md)。原理和全部节点参数见 [docs/how-it-works.md](docs/how-it-works.md)（英文）。
 

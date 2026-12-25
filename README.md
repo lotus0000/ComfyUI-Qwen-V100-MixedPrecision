@@ -13,13 +13,14 @@ Custom nodes that make Qwen Image, Qwen Image 2.1, Qwen Rapid, and MiniMax-H3 im
 | Work | Before | After | Picture |
 | --- | ---: | ---: | --- |
 | Qwen Image 2.1 edit | 43.51 s | 23.53 s | Hard to tell apart (42.7 dB PSNR). |
-| MiniMax-H3 5-second clip | 197.3 s | 125.5 s | Closer to full precision than before. The same seed can look slightly different. |
+| MiniMax-H3 5-second clip | 590 s | 127 s | As close to full precision as plain ComfyUI (38.2 dB against 36.9 dB PSNR), not bit-identical. |
 | Qwen Rapid | 92.1 s | 64.7 s | Normal picture, no NaN or black output. |
 
-Before is FP16 for Qwen Image 2.1 edit, ComfyUI 0.38 with the FP16/FP32 patch for MiniMax-H3, and FP32 for Qwen Rapid. Full tables: [docs/benchmarks.md](docs/benchmarks.md).
+Before is FP16 for Qwen Image 2.1 edit, plain ComfyUI 0.38.0 for MiniMax-H3 (it computes in FP32 on this card), and FP32 for Qwen Rapid. Full tables: [docs/benchmarks.md](docs/benchmarks.md).
 
-<!-- H3: replace the MiniMax-H3 row and the chart if the node's final numbers differ from 197.3 s → 125.5 s -->
-<!-- H3: picture docs/images/h3* -->
+The same MiniMax-H3 clip without and with the node, same seed ([MP4 with sound](docs/images/h3_comparison.mp4)):
+
+![A red steam train, left without the node in 590 s, right with the node in 127 s](docs/images/h3_comparison.webp)
 
 ## Install
 
@@ -32,7 +33,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/lotus0000/ComfyUI-Qwen-V100-MixedPrecision.git
 ```
 
-No extra Python package is required.
+This pack needs no extra Python package and no compiler. MiniMax-H3 as a GGUF file also needs [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) and its `requirements.txt`.
 
 ## Use
 
@@ -44,9 +45,9 @@ Replace `Text Encode Qwen Image 2.1` with **`Text Encode Qwen Image 2.1 (Fast V1
 
 **MiniMax-H3 image to video.**
 
-Load model → optional LoRA → **MiniMax-H3 V100 Speed-up** → KSampler
+Unet Loader (GGUF) → optional LoRAs → **MiniMax-H3 V100 Speed-up** → `BasicGuider` and `BasicScheduler` → `SamplerCustomAdvanced`
 
-MODEL in, MODEL out. Leave `enabled` on. No build step.
+Put the node after the last LoRA loader. MODEL in, MODEL out. Leave `enabled` on. The first clip compiles the CUDA kernels by itself, which takes about 2 seconds once. Use a Q4_K_M GGUF file: that is the type the numbers were measured with.
 
 **Qwen Rapid / Qwen Image.**
 
@@ -54,9 +55,7 @@ Load model → optional LoRA → **Qwen V100 Mixed Precision** → KSampler
 
 Do not also add `ModelComputeDtype` set to fp16.
 
-<!-- H3: uncomment once example_workflows/ is merged
-ComfyUI lists the example workflows under its templates: `example_workflows/qwen_image_21_edit.json` and `example_workflows/minimax_h3_image_to_video.json`.
--->
+**Example workflows.** In ComfyUI, open Templates → ComfyUI-Qwen-V100-MixedPrecision. The files are `example_workflows/minimax_h3_image_to_video.json` and `example_workflows/qwen_image_21_edit.json`. Each has a note with the download links of its models.
 
 ## What it leaves alone
 
@@ -64,7 +63,7 @@ The nodes do not change ComfyUI core or your checkpoint files. Switch a node off
 
 ## Requirements and limits
 
-Tested on one Tesla V100 32GB on Linux, with ComfyUI 0.38 for the MiniMax-H3 numbers. Not tested: 16GB cards, Titan V, Windows. Qwen Image 2.1 needs ComfyUI 0.37.0 or newer. CUDA 13 no longer supports sm_70.
+Tested on one Tesla V100-PCIE-32GB on Linux. The MiniMax-H3 node was tested with ComfyUI 0.38.0 and 0.50.0 and PyTorch for CUDA 12.6 (cu126). Not tested: 16GB cards, SXM2 cards, Titan V, Windows. On Windows the MiniMax-H3 node returns the model unchanged. Qwen Image 2.1 needs ComfyUI 0.37.0 or newer. CUDA 13 no longer supports sm_70.
 
 Full tables and test conditions: [docs/benchmarks.md](docs/benchmarks.md). How the nodes work, and every input: [docs/how-it-works.md](docs/how-it-works.md).
 
