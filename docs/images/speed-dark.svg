@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="379" viewBox="0 0 360 284" role="img" aria-labelledby="title desc">
+  <title id="title">Tesla V100 speed-up: before and after</title>
+  <desc id="desc">Qwen Image 2.1 edit 43.51 s to 23.53 s, 1.85× faster. MiniMax-H3 5 s clip 197.3 s to 125.5 s, 1.57× faster. Qwen Rapid 92.1 s to 64.7 s, 1.42× faster.</desc>
+  <style>
+    .bg { fill: #0d1117; }
+    .ink { fill: #e6edf3; }
+    .muted { fill: #8b949e; }
+    .before { fill: #8b949e; }
+    .after { fill: #3fb950; }
+    .factor { fill: #3fb950; font: 700 18px ui-sans-serif, system-ui, sans-serif; }
+    .name { font: 600 15px ui-sans-serif, system-ui, sans-serif; }
+    .word { font: 13px ui-sans-serif, system-ui, sans-serif; }
+    .time { font: 14px ui-sans-serif, system-ui, sans-serif; }
+  </style>
+  <rect class="bg" width="360" height="284"/>
+  <text class="ink name" x="12" y="28">Qwen Image 2.1 edit</text>
+  <text class="factor" x="348" y="30" text-anchor="end">1.85× faster</text>
+  <text class="muted word" x="12" y="54">before</text>
+  <rect class="before" x="62" y="42" width="210.00" height="16" rx="2"/>
+  <text class="ink time" x="278.00" y="54">43.51 s</text>
+  <text class="muted word" x="12" y="78">after</text>
+  <rect class="after" x="62" y="66" width="113.57" height="16" rx="2"/>
+  <text class="ink time" x="181.57" y="78">23.53 s</text>
+  <text class="ink name" x="12" y="120">MiniMax-H3 5 s clip</text>
+  <text class="factor" x="348" y="122" text-anchor="end">1.57× faster</text>
+  <text class="muted word" x="12" y="146">before</text>
+  <rect class="before" x="62" y="134" width="210.00" height="16" rx="2"/>
+  <text class="ink time" x="278.00" y="146">197.3 s</text>
+  <text class="muted word" x="12" y="170">after</text>
+  <rect class="after" x="62" y="158" width="133.58" height="16" rx="2"/>
+  <text class="ink time" x="201.58" y="170">125.5 s</text>
+  <text class="ink name" x="12" y="212">Qwen Rapid</text>
+  <text class="factor" x="348" y="214" text-anchor="end">1.42× faster</text>
+  <text class="muted word" x="12" y="238">before</text>
+  <rect class="before" x="62" y="226" width="210.00" height="16" rx="2"/>
+  <text class="ink time" x="278.00" y="238">92.1 s</text>
+  <text class="muted word" x="12" y="262">after</text>
+  <rect class="after" x="62" y="250" width="147.52" height="16" rx="2"/>
+  <text class="ink time" x="215.52" y="262">64.7 s</text>
+</svg>
