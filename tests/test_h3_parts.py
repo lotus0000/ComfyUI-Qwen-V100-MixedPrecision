@@ -12,10 +12,17 @@ def part(repo):
 
 def test_kernels_say_why_they_are_unavailable(part, monkeypatch):
     h3 = part("h3_v100")
-    assert not h3.available()
+    assert not h3.available()               # no Volta card
+    tries = []
+
+    def no_nvrtc():
+        tries.append(1)
+        raise h3.kernels.Unavailable("no NVRTC")
     monkeypatch.setattr(h3, "is_volta", lambda *a: True)
-    assert not h3.available()
-    assert h3.why_not()
+    monkeypatch.setattr(h3.kernels, "Kernels", no_nvrtc)
+    monkeypatch.setattr(h3, "_why", None)
+    assert not h3.available() and not h3.available()
+    assert h3.why_not() == "no NVRTC" and len(tries) == 1
 
 
 @pytest.mark.parametrize("inputs, linked, expected", [
