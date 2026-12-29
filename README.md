@@ -24,8 +24,6 @@ The same MiniMax-H3 clip without and with the node, same seed ([MP4 with sound](
 
 ## Install
 
-Until this pack is listed in ComfyUI Manager, install with git clone. <!-- ComfyUI Manager: search for Tesla V100 Speed-up after it is listed. -->
-
 Clone into `ComfyUI/custom_nodes` and restart ComfyUI:
 
 ```bash

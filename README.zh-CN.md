@@ -24,8 +24,6 @@
 
 ## 安装
 
-尚未上架 ComfyUI Manager，先用 git clone 安装。<!-- ComfyUI Manager：上架后搜索 Tesla V100 Speed-up。 -->
-
 克隆到 `ComfyUI/custom_nodes`，再重启 ComfyUI：
 
 ```bash
